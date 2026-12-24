@@ -126,6 +126,12 @@ Invoke-KitChange File $largeFile { [IO.File]::WriteAllBytes($largeFile, [byte[]]
 Restore-KitChanges
 $largeAfter = [IO.File]::ReadAllBytes($largeFile)
 Assert-Check ($largeAfter.Length -eq 102400 -and $largeAfter[1000] -eq $largeOrig[1000]) 'DPAPI >100KB snapshot and restore'
+$skipClashScript = "$tmpRoot\com.follow\clash\scripts\existing.js"
+Write-Utf8NoBom $skipClashScript 'const main = (c) => c;'
+Remove-Item $configFile -Force -ErrorAction SilentlyContinue
+Remove-Item "$tmpRoot\output\flclash-override.js.dpapi" -Force -ErrorAction SilentlyContinue
+& "$dir\02-flclash.ps1" -SkipIfConfigured
+Assert-Check (!(Test-Path "$tmpRoot\output\flclash-override.js.dpapi")) 'SkipIfConfigured skips existing FlClash without config.local.json'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

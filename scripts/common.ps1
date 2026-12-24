@@ -116,6 +116,14 @@ function Get-NoProxyString {
     return ($Config.proxy.bypassDomains -join ",")
 }
 
+function Test-FlClashConfigured {
+    $clashDir = Join-Path $env:APPDATA "com.follow\clash"
+    $scriptsDir = Join-Path $clashDir "scripts"
+    $hasScript = (Test-Path $scriptsDir) -and (@(Get-ChildItem -Path $scriptsDir -Filter "*.js" -ErrorAction SilentlyContinue).Count -gt 0)
+    $hasConfig = Test-Path (Join-Path $clashDir "config.yaml")
+    return ($hasScript -or $hasConfig)
+}
+
 function Test-LocalPortOpen {
     param(
         [string]$HostName = "127.0.0.1",

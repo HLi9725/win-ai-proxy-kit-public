@@ -1,11 +1,18 @@
 ﻿param(
     [string]$ConfigPath = "",
     [switch]$DryRun,
-    [switch]$NoClipboard
+    [switch]$NoClipboard,
+    [switch]$SkipIfConfigured
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
 $root = Get-KitRoot
+
+if ($SkipIfConfigured -and -not $DryRun -and (Test-FlClashConfigured)) {
+    Write-Ok "检测到本机已存在 FlClash 配置（$env:APPDATA\com.follow\clash），跳过重复配置；如需覆盖更新请选菜单 [5]。"
+    return
+}
+
 $config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample:$DryRun
 
 $tplPath = Join-Path $root "templates\flclash-override.js.tpl"

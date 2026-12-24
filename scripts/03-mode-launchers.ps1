@@ -5,7 +5,7 @@
 
 . (Join-Path $PSScriptRoot "common.ps1")
 $root = Get-KitRoot
-$config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample:$DryRun
+$config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample
 
 $proxyUrl = Get-ProxyUrl -Config $config
 $noProxy = Get-NoProxyString -Config $config

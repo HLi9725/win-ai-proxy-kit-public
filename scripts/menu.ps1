@@ -42,7 +42,7 @@ while ($true) {
             "1" {
                 & (Join-Path $PSScriptRoot "01-install-apps.ps1") -ConfigPath $ConfigPath
                 try {
-                    & (Join-Path $PSScriptRoot "02-flclash.ps1") -ConfigPath $ConfigPath
+                    & (Join-Path $PSScriptRoot "02-flclash.ps1") -ConfigPath $ConfigPath -SkipIfConfigured
                 } catch {
                     Write-Warn "跳过 FlClash 覆写脚本生成：$($_.Exception.Message)（填入 config.local.json 后可选菜单 [5] 单独生成）"
                 }

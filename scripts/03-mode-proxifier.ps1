@@ -5,7 +5,7 @@
 
 . (Join-Path $PSScriptRoot "common.ps1")
 $root = Get-KitRoot
-$config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample:$DryRun
+$config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample
 
 $tplPath = Join-Path $root "templates\proxifier-profile.ppx.tpl"
 if (-not (Test-Path $tplPath)) {

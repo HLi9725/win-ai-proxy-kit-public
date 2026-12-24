@@ -12,7 +12,7 @@ if ($Rollback) {
     return
 }
 
-$config = Get-KitConfig -ConfigPath $ConfigPath
+$config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample
 $proxyUrl = Get-ProxyUrl -Config $config
 $noProxy = Get-NoProxyString -Config $config
 

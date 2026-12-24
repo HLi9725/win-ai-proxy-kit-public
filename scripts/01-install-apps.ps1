@@ -12,7 +12,9 @@ function Install-FlClash {
 
     $installed = Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
         Where-Object { [string](Get-PropOrDefault $_ "DisplayName" "") -match "FlClash" } | Select-Object -First 1
-    if ($installed -or (Test-Path "C:\Program Files\FlClash\FlClash.exe")) {
+    $hasExe = (Test-Path "C:\Program Files\FlClash\FlClash.exe") -or (Test-Path "$env:LOCALAPPDATA\Programs\FlClash\FlClash.exe")
+    $isRunning = $null -ne (Get-Process -Name "FlClash" -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if ($installed -or $hasExe -or $isRunning) {
         Write-Ok "检测到已安装 FlClash，跳过安装。"
         return
     }
