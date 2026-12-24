@@ -1,0 +1,5 @@
+config.local.json
+output/
+installers/*.exe
+installers/*.msi
+installers/*.zip

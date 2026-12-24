@@ -1,0 +1,159 @@
+# win-ai-proxy-kit
+
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6)](#环境要求)
+[![Shell](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE)](#环境要求)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+一套纯 **Windows PowerShell** 编写的 AI 代理环境自动化部署、分流规则生成、模式切换、体检与回滚工具包。
+
+## 解决什么问题？
+
+现代 AI 桌面端与 CLI 工具（Claude Desktop / Claude Code、Cursor / Grok Build、Grok Bot、Antigravity、ChatGPT / Codex 等）的后端大多基于 **Node.js 24+ / Go / Rust / Python**，**默认忽略 Windows 系统代理（WinINET 注册表）**，导致“浏览器能走代理、AI 软件或子进程却直连失败/泄露真实 IP”。
+
+在**不开虚拟网卡（TUN）**的前提下（避免与公司 Fortinet 等 SSL VPN 路由冲突），本项目提供 **3 种可自由切换、可按快照回滚** 的代理方案，并自动生成 **「高速中转 + 双静态住宅 IP 热备」** 的 FlClash 覆写脚本。
+
+```mermaid
+flowchart LR
+    A["AI 桌面端 / CLI / Firefox"] --> B["FlClash 本地代理<br/>127.0.0.1:7890"]
+    B -->|"AI / 专用浏览器"| C["第一跳高速中转<br/>(Proxy / 手动选择)"]
+    C --> D["静态住宅 IP 热备<br/>主力 / 备用 (SOCKS5)"]
+    D --> E["目标服务<br/>Claude / OpenAI / Cursor / Grok / Meta"]
+    B -->|"Git / GitHub"| C
+    B -->|"未匹配流量 (默认 direct)"| F["本地直连 / 公司内网"]
+```
+
+---
+
+## 核心特性
+
+- **零额外依赖**：纯 Windows PowerShell 5.1+ 模块 + `start.bat` 双击交互菜单，无需安装 Python 或其他运行环境。
+- **FlClash 三级安装策略**（不写死版本号链接）：
+  1. 优先使用 `installers\` 目录中的离线安装包（新电脑断网也能装）；
+  2. 动态查询 `concord-net/FlClash` 的 GitHub Releases `latest` API（支持可选 `githubMirror` 加速与本地代理），下载至 `.part` 临时文件并校验 **SHA256 摘要**；
+  3. 无法访问 GitHub 时自动打开官方 Releases 页面引导手动下载。
+- **最新 FlClash 覆写规则生成**：
+  - 自动注入主/备静态住宅 IP 链式节点（`dialer-proxy`）与 `美国住宅出口` 策略组；
+  - 覆盖 Codex/ChatGPT/OpenAI、Antigravity/Gemini/Google Cloud SDK、Firefox、Git/GitHub、Cursor、Claude（含 `Claude.exe`、`claude.exe`、`claude-desktop.exe`、`claude-ssh-proxy.exe`、`claude.com`、`claudeusercontent.com`）、Grok/Grok Bot、Meta/Muse from Meta 及常见 IP 检测站点；
+  - 生成前通过 `node --check -` 标准输入校验语法，避免凭据出现在命令行参数或日志中；
+  - 加密副本使用 **.NET 原生 DPAPI（`ProtectedData`，无 65K 长度限制）** 存于 `output\flclash-override.js.dpapi`。
+- **三种代理模式自由切换、互斥清理**：可随时在独立启动器、全局用户环境变量、Proxifier 透明代理间切换。
+- **Firefox 防 WebRTC 泄露**：自动扫描 `%APPDATA%\Mozilla\Firefox\Profiles\*`，幂等写入 `user_pref("media.peerconnection.enabled", false);`。
+- **只读一键体检 (`doctor`)**：检查 `127.0.0.1:7890` 端口、WinINET 系统代理、`ProxyOverride` 内网绕过、出口 IP、全局环境变量、运行中 AI 进程是否存在绕过代理的直连公网连接，以及 Firefox 防泄露状态（敏感环境变量值自动脱敏）。
+- **DPAPI 快照与冲突保护回滚**：使用 `%LOCALAPPDATA%\win-ai-proxy-kit\state` 记录修改前/后快照与 `pending` 写入状态；回滚时自动跳过后续被用户手动修改的文件并保留快照，绝不盲目覆盖。
+- **内置隔离回归测试**：`tests/regression.ps1` 使用临时目录和隔离的 Windows 适配器，不改动本机真实环境。
+
+---
+
+## 环境要求
+
+- Windows 10 / 11（PowerShell 5.1+）
+- 可选：`winget`（用于自动安装 Firefox / Cursor / Node.js / Git）、`Node.js`（用于覆写 JS 语法校验与安装 Claude Code CLI）
+
+---
+
+## 目录结构
+
+```text
+win-ai-proxy-kit-public/
+├── start.bat                      # 双击入口（启动中文交互菜单）
+├── config.example.json            # 配置模板（仅含 RFC 5737 示例 IP 与占位符）
+├── config.local.json              # 私有配置（复制模板后自建，已 .gitignore 忽略）
+├── installers/                    # 可选：放置 FlClash 离线安装包
+├── output/                        # 自动生成的 DPAPI 加密脚本与 Proxifier .ppx（已忽略）
+├── templates/
+│   ├── flclash-override.js.tpl    # FlClash 覆写脚本模板
+│   ├── proxifier-profile.ppx.tpl  # Proxifier v4 规则模板（含防死循环）
+│   └── claude-settings.json.tpl   # Claude Code ~/.claude/settings.json 模板
+├── scripts/
+│   ├── common.ps1                 # 公共函数、输入校验、WebRTC 解析
+│   ├── state.ps1                  # DPAPI 状态快照、崩溃保护与冲突安全回滚
+│   ├── menu.ps1                   # 交互式菜单（0-7）与非交互 Action 入口
+│   ├── 01-install-apps.ps1        # 三级 FlClash 安装（SHA256 校验）+ 常用软件检测
+│   ├── 02-flclash.ps1             # 渲染 FlClash 覆写脚本 + ProxyOverride + 订阅导入
+│   ├── 03-mode-launchers.ps1      # 模式 1：独立代理启动器 + Claude CLI 作用域配置
+│   ├── 03-mode-global-env.ps1     # 模式 2：Windows 全局用户环境变量（支持回滚）
+│   ├── 03-mode-proxifier.ps1      # 模式 3：Proxifier 检测、官网引导与 .ppx 生成
+│   ├── 04-firefox-privacy.ps1     # Firefox user.js 禁用 WebRTC
+│   └── 05-doctor.ps1              # 只读环境体检
+├── tests/
+│   └── regression.ps1             # 隔离回归测试套件
+└── LICENSE                        # MIT License
+```
+
+---
+
+## 快速上手
+
+1. **克隆仓库**
+   ```powershell
+   git clone https://github.com/HLi9725/win-ai-proxy-kit-public.git
+   cd win-ai-proxy-kit-public
+   ```
+2. **准备私有配置**
+   将 `config.example.json` 复制为 `config.local.json`，填入你的：
+   - 静态住宅代理节点（`residentialProxies`：服务器 IP、SOCKS5 端口、账号密码）
+   - 机场策略组候选名（`flclash.airportGroupCandidates`，如 `Proxy`、`手动选择`）
+   - 期望出口 IP 列表（`expectedExitIps`，用于体检校验）
+   - 内网绕过域名（`proxy.bypassDomains` / `proxy.winInetBypassExtra`）
+   - 可选：订阅链接（`flclash.subscriptionUrls`）、GitHub 加速前缀（`flclash.githubMirror`）
+3. **双击运行 `start.bat`**，按菜单提示操作即可：
+   ```text
+   [1] 新电脑一键初始化（装软件 + 配 FlClash + 配 Firefox）
+   [2] 切换方案 -> 模式 1：独立代理启动器（推荐，零全局污染）
+   [3] 切换方案 -> 模式 2：Windows 全局用户环境变量（免启动器）
+   [4] 切换方案 -> 模式 3：Proxifier 透明代理（引导下载 + 生成 .ppx）
+   [5] 更新 FlClash 覆写脚本（改 IP / 增规则后重新生成）
+   [6] 一键环境体检（查出口 IP / 进程直连 / 防泄露）
+   [7] 一键回滚（按快照恢复，跳过冲突项）
+   [0] 退出
+   ```
+
+> **FlClash 手动确认说明**：由于 FlClash 的脚本绑定存储在私有 `database.sqlite` 中（跨版本结构可能变化），为避免损坏应用配置，脚本会将校验通过的覆写 JS 加密保存，并在你确认后复制到剪贴板。只需在 FlClash「工具 → 脚本」粘贴保存，并在仪表盘确认「规则模式 + 系统代理开启 + 虚拟网卡关闭」后点一次「暂停 → 启动」。
+
+---
+
+## 三种代理模式对比
+
+| 模式 | 不用逐个点启动器？ | 兼容 Fortinet 等 SSL VPN？ | 关 FlClash 后影响命令行？ | 自动更新/自启后仍走代理？ | 成本与门槛 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **模式 1：独立代理启动器** | ❌ 需点 `(代理启动)` | ✅ 完美兼容 | ✅ 互不影响 | ⚠️ 需关自启/重启后重开 | 免费，零全局污染 |
+| **模式 2：全局用户环境变量** | ✅ 直接点原版图标 | ✅ 完美兼容 | ❌ 需 FlClash 常驻 | ✅ 自动继承 | 免费，最省心 |
+| **模式 3：Proxifier 透明代理** | ✅ 直接点原版图标 | ✅ 通常兼容 | ⚠️ 需停用规则/退出 | ✅ 底层劫持 | 约 \$39.95 买断（31 天试用），用户自行官网下载 |
+
+> **说明**：传统浏览器（如 Firefox / Chrome / Edge）直接读取 Windows 系统代理，无论采用哪种模式，只要 FlClash 系统代理开启都会正常按规则分流。
+
+---
+
+## `flclash.fallbackPolicy` 兜底策略
+
+在 `config.local.json` 的 `flclash.fallbackPolicy` 中可选：
+
+| 取值 | 行为 | 适用场景 |
+| :--- | :--- | :--- |
+| `direct`（**默认**） | 仅白名单内的 AI / Firefox / GitHub 走代理，其余全部 `MATCH,DIRECT` 直连 | 推荐，避免杂流量拖慢网速或污染住宅 IP |
+| `subscription` | 保留订阅原有具体规则和兜底规则 | 希望保留机场自带分流列表 |
+| `residential` | 保留订阅具体规则（不含兜底），其余未匹配流量兜底到 `美国住宅出口` | 强兜底住宅出口（可能增加流量消耗与延迟） |
+| `reject` | 保留订阅具体规则（不含兜底），其余未匹配流量 `MATCH,REJECT` | 严格防泄露测试环境 |
+
+---
+
+## 运行回归测试
+
+在独立 PowerShell 进程中运行（全程使用临时目录与隔离适配器，不会修改你的真实环境变量、注册表或配置文件）：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/regression.ps1
+```
+
+---
+
+## 安全与隐私说明
+
+- `config.local.json`、`output/` 与 `installers/*.exe|*.msi|*.zip` 均已在 `.gitignore` 中忽略，**请勿将真实账密提交到任何远程仓库**。
+- `output\flclash-override.js.dpapi` 与 `%LOCALAPPDATA%\win-ai-proxy-kit\state\*.dat` 均使用 Windows 当前用户 DPAPI 加密，仅本机同一账户可解密。
+- 从菜单 `[5]` 确认将覆写脚本复制到剪贴板后（其中含代理凭据），粘贴到 FlClash 并保存后请及时覆盖或清空剪贴板及历史记录。
+- 本工具**仅包含自动化配置脚本**，不提供任何代理节点、订阅或第三方软件破解授权。请确保在合法合规前提下使用。
+
+## License
+
+[MIT](LICENSE)

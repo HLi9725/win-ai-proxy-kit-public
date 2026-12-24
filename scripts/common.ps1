@@ -1,0 +1,158 @@
+﻿Set-StrictMode -Version Latest
+
+$script:KitRoot = Split-Path -Parent $PSScriptRoot
+$script:ProxyEnvKeys = @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY")
+
+function Get-KitRoot {
+    return $script:KitRoot
+}
+
+function Write-Info {
+    param([string]$Message)
+    Write-Host "[信息] $Message" -ForegroundColor Cyan
+}
+
+function Write-Ok {
+    param([string]$Message)
+    Write-Host "[成功] $Message" -ForegroundColor Green
+}
+
+function Write-Warn {
+    param([string]$Message)
+    Write-Host "[警告] $Message" -ForegroundColor Yellow
+}
+
+function Write-Err {
+    param([string]$Message)
+    Write-Host "[错误] $Message" -ForegroundColor Red
+}
+
+function Write-Utf8NoBom {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Content
+    )
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($Path, $Content, $utf8NoBom)
+}
+
+function Write-Utf8Bom {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Content
+    )
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    $utf8Bom = New-Object System.Text.UTF8Encoding $true
+    [System.IO.File]::WriteAllText($Path, $Content, $utf8Bom)
+}
+
+function Get-PropOrDefault {
+    param(
+        $Object,
+        [Parameter(Mandatory = $true)][string]$Name,
+        $Default = $null
+    )
+    if ($null -eq $Object) { return $Default }
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -eq $prop) { return $Default }
+    return $prop.Value
+}
+
+function Get-KitConfig {
+    param(
+        [string]$ConfigPath = "",
+        [switch]$AllowExample
+    )
+    $root = Get-KitRoot
+    $resolved = ""
+    if ($ConfigPath) {
+        if ([System.IO.Path]::IsPathRooted($ConfigPath)) {
+            $resolved = $ConfigPath
+        } else {
+            $resolved = Join-Path $root $ConfigPath
+        }
+    } else {
+        $localPath = Join-Path $root "config.local.json"
+        $examplePath = Join-Path $root "config.example.json"
+        if (Test-Path $localPath) {
+            $resolved = $localPath
+        } elseif ($AllowExample -and (Test-Path $examplePath)) {
+            Write-Warn "未找到 config.local.json，当前临时使用 config.example.json 模板。"
+            $resolved = $examplePath
+        } else {
+            Write-Err "未找到私有配置文件：$localPath"
+            Write-Host "请先复制 config.example.json 为 config.local.json，并填入你的住宅 IP 账号密码。" -ForegroundColor Yellow
+            throw "缺少 config.local.json"
+        }
+    }
+
+    if (-not (Test-Path $resolved)) {
+        throw "配置文件不存在：$resolved"
+    }
+
+    $raw = [System.IO.File]::ReadAllText($resolved, [System.Text.Encoding]::UTF8)
+    return ($raw | ConvertFrom-Json)
+}
+
+function Get-ProxyUrl {
+    param($Config)
+    if ($Config.proxy.host -notmatch '^[a-z0-9._:\[\]-]+$' -or
+        $Config.proxy.port -notmatch '^\d{1,5}$' -or [int]$Config.proxy.port -lt 1 -or [int]$Config.proxy.port -gt 65535) { throw '代理地址或端口无效' }
+    return "http://$($Config.proxy.host):$($Config.proxy.port)"
+}
+
+function Get-NoProxyString {
+    param($Config)
+    foreach ($domain in $Config.proxy.bypassDomains) {
+        if ($domain -notmatch '^[\w.*:\[\]/-]+$') { throw '不支持的绕过域名格式' }
+    }
+    return ($Config.proxy.bypassDomains -join ",")
+}
+
+function Test-LocalPortOpen {
+    param(
+        [string]$HostName = "127.0.0.1",
+        [int]$Port = 7890,
+        [int]$TimeoutMs = 800
+    )
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $client.BeginConnect($HostName, $Port, $null, $null)
+        $ok = $iar.AsyncWaitHandle.WaitOne($TimeoutMs, $false)
+        if ($ok -and $client.Connected) {
+            $client.EndConnect($iar) | Out-Null
+            return $true
+        }
+        return $false
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
+    }
+}
+
+. (Join-Path $PSScriptRoot 'state.ps1')
+
+function Restore-ProxyEnv {
+    Restore-KitChanges -Kinds User
+}
+
+# Only count active preferences. Ignore comments and quoted text.
+function Get-WebRtcState([string]$Text) {
+    $pattern = '(?s)/\*.*?\*/|//[^\r\n]*|(?m:^[ \t]*#[^\r\n]*)|\buser_pref\s*\(\s*"media\.peerconnection\.enabled"\s*,\s*(true|false)\s*\)\s*;|"(?:\\.|[^"\\])*"'
+    $matchesFound = @([regex]::Matches($Text, $pattern) | Where-Object { $_.Groups[1].Success })
+    if ($matchesFound.Count) { return $matchesFound[-1].Groups[1].Value }
+    return 'unset'
+}
+
+function ConvertTo-JsString {
+    param([string]$Value)
+    return ($Value | ConvertTo-Json -Compress)
+}

@@ -1,0 +1,63 @@
+﻿param(
+    [string]$Action = "",
+    [string]$ConfigPath = ""
+)
+
+. (Join-Path $PSScriptRoot "common.ps1")
+
+function Invoke-RollbackAll {
+    if ((Read-Host "按快照恢复本工具修改的文件、用户变量及 ProxyOverride？(y/N)") -ne 'y') { return }
+    Restore-KitChanges
+    Write-Info "快照检查结束。手动导入的 FlClash 脚本、订阅和 Proxifier 配置需在应用中恢复。"
+}
+
+if ($Action) {
+    switch ($Action) {
+        "doctor" { & (Join-Path $PSScriptRoot "05-doctor.ps1") -ConfigPath $ConfigPath }
+        "render-flclash" { & (Join-Path $PSScriptRoot "02-flclash.ps1") -ConfigPath $ConfigPath -DryRun -NoClipboard }
+        "render-proxifier" { & (Join-Path $PSScriptRoot "03-mode-proxifier.ps1") -ConfigPath $ConfigPath -DryRun }
+        default { Write-Err "未知 Action：$Action" }
+    }
+    return
+}
+
+while ($true) {
+    Write-Host ""
+    Write-Host "==================================================" -ForegroundColor Cyan
+    Write-Host "   Windows AI 代理环境一键部署与切换工具 v1.0" -ForegroundColor Cyan
+    Write-Host "==================================================" -ForegroundColor Cyan
+    Write-Host " [1] 新电脑一键初始化（装软件 + 配 FlClash + 配 Firefox）"
+    Write-Host " [2] 切换方案 -> 模式 1：独立代理启动器（推荐，零全局污染）"
+    Write-Host " [3] 切换方案 -> 模式 2：Windows 全局用户环境变量（免启动器）"
+    Write-Host " [4] 切换方案 -> 模式 3：Proxifier 透明代理（引导下载 + 生成 .ppx）"
+    Write-Host " [5] 更新 FlClash 覆写脚本（改 IP / 增规则后重新生成）"
+    Write-Host " [6] 一键环境体检（查出口 IP / 进程直连 / 防泄露）"
+    Write-Host " [7] 一键回滚（按快照恢复，跳过冲突项）"
+    Write-Host " [0] 退出"
+    Write-Host ""
+    $choice = Read-Host "请输入编号 (0-7)"
+
+    try {
+        switch ($choice) {
+            "1" {
+                & (Join-Path $PSScriptRoot "01-install-apps.ps1") -ConfigPath $ConfigPath
+                try {
+                    & (Join-Path $PSScriptRoot "02-flclash.ps1") -ConfigPath $ConfigPath
+                } catch {
+                    Write-Warn "跳过 FlClash 覆写脚本生成：$($_.Exception.Message)（填入 config.local.json 后可选菜单 [5] 单独生成）"
+                }
+                & (Join-Path $PSScriptRoot "04-firefox-privacy.ps1")
+            }
+            "2" { & (Join-Path $PSScriptRoot "03-mode-launchers.ps1") -ConfigPath $ConfigPath }
+            "3" { & (Join-Path $PSScriptRoot "03-mode-global-env.ps1") -ConfigPath $ConfigPath }
+            "4" { & (Join-Path $PSScriptRoot "03-mode-proxifier.ps1") -ConfigPath $ConfigPath }
+            "5" { & (Join-Path $PSScriptRoot "02-flclash.ps1") -ConfigPath $ConfigPath }
+            "6" { & (Join-Path $PSScriptRoot "05-doctor.ps1") -ConfigPath $ConfigPath }
+            "7" { Invoke-RollbackAll }
+            "0" { Write-Info "已退出。"; return }
+            default { Write-Warn "无效选项，请输入 0 到 7。" }
+        }
+    } catch {
+        Write-Err $_.Exception.Message
+    }
+}

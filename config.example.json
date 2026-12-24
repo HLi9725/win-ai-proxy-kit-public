@@ -1,0 +1,59 @@
+{
+  "proxy": {
+    "host": "127.0.0.1",
+    "port": 7890,
+    "bypassDomains": [
+      "localhost",
+      "127.0.0.1",
+      "::1",
+      "*.company.internal"
+    ],
+    "winInetBypassExtra": [
+      "*company.internal"
+    ]
+  },
+  "flclash": {
+    "repo": "concord-net/FlClash",
+    "githubMirror": "",
+    "subscriptionUrls": [],
+    "fallbackPolicy": "direct",
+    "airportGroupCandidates": [
+      "Proxy",
+      "手动选择"
+    ]
+  },
+  "residentialProxies": [
+    {
+      "name": "美国住宅-主力",
+      "type": "socks5",
+      "server": "203.0.113.10",
+      "port": 1080,
+      "username": "YOUR_PRIMARY_PROXY_USER",
+      "password": "YOUR_PRIMARY_PROXY_PASS",
+      "udp": true,
+      "enabled": true
+    },
+    {
+      "name": "美国住宅-备用",
+      "type": "socks5",
+      "server": "203.0.113.20",
+      "port": 1080,
+      "username": "YOUR_BACKUP_PROXY_USER",
+      "password": "YOUR_BACKUP_PROXY_PASS",
+      "udp": true,
+      "enabled": true
+    }
+  ],
+  "apps": {
+    "flclash": true,
+    "firefox": true,
+    "cursor": true,
+    "nodejs": true,
+    "git": true,
+    "claudeCode": true
+  },
+  "expectedExitIps": [
+    "203.0.113.10",
+    "203.0.113.20"
+  ]
+}
