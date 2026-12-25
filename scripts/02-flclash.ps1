@@ -4,6 +4,7 @@
     [switch]$NoClipboard,
     [switch]$SkipIfConfigured,
     [ValidateSet("", "auto", "follow", "subscription", "static")][string]$IpMode = "",
+    [string[]]$AiBrowsers = @(),
     [switch]$NonInteractive
 )
 
@@ -26,6 +27,37 @@ function Test-ValidResidentialProxy {
     $portNum = [int]$portRaw
     if ($portNum -lt 1 -or $portNum -gt 65535) { return $false }
     return $true
+}
+
+function Resolve-AiBrowserProcesses {
+    param([object[]]$Items)
+    $list = New-Object System.Collections.Generic.List[string]
+    foreach ($item in @($Items)) {
+        if ($null -eq $item) { continue }
+        $parts = ([string]$item) -split '[,;\s]+'
+        foreach ($part in $parts) {
+            $token = $part.Trim().ToLowerInvariant()
+            if (-not $token) { continue }
+            switch ($token) {
+                "none"         { return @() }
+                "firefox"      { $proc = "firefox.exe" }
+                "firefox.exe"  { $proc = "firefox.exe" }
+                "chrome"       { $proc = "chrome.exe" }
+                "chrome.exe"   { $proc = "chrome.exe" }
+                "edge"         { $proc = "msedge.exe" }
+                "msedge"       { $proc = "msedge.exe" }
+                "msedge.exe"   { $proc = "msedge.exe" }
+                "ie"           { $proc = "iexplore.exe" }
+                "iexplore"     { $proc = "iexplore.exe" }
+                "iexplore.exe" { $proc = "iexplore.exe" }
+                default        { throw "不支持的 aiBrowsers 选项：$token（仅支持 firefox / chrome / edge / ie / none）" }
+            }
+            if (-not $list.Contains($proc)) {
+                $list.Add($proc)
+            }
+        }
+    }
+    return [string[]]$list.ToArray()
 }
 
 if ($SkipIfConfigured -and -not $DryRun -and (Test-FlClashConfigured)) {
@@ -134,13 +166,63 @@ if ($hasResidential) {
     Write-Info "FlClash 生成模式：AI 独立选择节点（不注入 SOCKS5 节点，策略组：AI专属出口）"
 }
 
+$hasAiBrowsersProp = ($null -ne $flclashCfg) -and ($null -ne $flclashCfg.PSObject.Properties["aiBrowsers"])
+$configBrowsersRaw = if ($hasAiBrowsersProp) { @($flclashCfg.aiBrowsers) } else { @("firefox") }
+$selectedBrowserInputs = if ($AiBrowsers.Count -gt 0) {
+    $AiBrowsers
+} elseif (-not $DryRun -and -not $NonInteractive -and -not $NoClipboard -and -not [Console]::IsInputRedirected) {
+    Write-Host ""
+    Write-Host "请选择全流量走 AI 出口的专用浏览器（可多选，逗号分隔，如 1,2）：" -ForegroundColor Cyan
+    Write-Host "  [1] Firefox (firefox.exe)（默认，初始化自动防 WebRTC 泄露）"
+    Write-Host "  [2] Chrome (chrome.exe)"
+    Write-Host "  [3] Edge (msedge.exe)"
+    Write-Host "  [4] 不指定专用浏览器（所有浏览器按域名分流 + 保留机场规则）"
+    $bPick = Read-Host "请输入编号（直接回车则按配置默认）"
+    if ($bPick.Trim()) {
+        $mapped = @()
+        foreach ($tok in ($bPick -split '[,;\s]+')) {
+            $t = $tok.Trim()
+            if (-not $t) { continue }
+            switch ($t) {
+                "1" { $mapped += "firefox" }
+                "2" { $mapped += "chrome" }
+                "3" { $mapped += "edge" }
+                "4" { $mapped += "none" }
+                default { $mapped += $t }
+            }
+        }
+        $mapped
+    } else {
+        $configBrowsersRaw
+    }
+} else {
+    $configBrowsersRaw
+}
+$aiBrowserProcesses = @(Resolve-AiBrowserProcesses -Items $selectedBrowserInputs)
+if ($aiBrowserProcesses.Count -gt 0) {
+    Write-Info "AI 专用浏览器（全流量走 AI 出口）：$($aiBrowserProcesses -join ', ')"
+    if (($aiBrowserProcesses -contains "chrome.exe") -or ($aiBrowserProcesses -contains "msedge.exe")) {
+        Write-Info "提示：Chrome / Edge 如需防 WebRTC 泄露，建议安装 WebRTC Control 等扩展。"
+    }
+} else {
+    Write-Info "未指定 AI 专用浏览器（所有浏览器均按域名分流，其他流量走 fallbackPolicy）。"
+}
+
 $defaultCandidates = @("Proxy", "手动选择", "节点选择", "Select")
 $candidates = @(Get-PropOrDefault $flclashCfg "airportGroupCandidates" $defaultCandidates | Where-Object { $_ })
 if ($candidates.Count -eq 0) { $candidates = $defaultCandidates }
 $airportCandidatesJson = ConvertTo-Json -InputObject $candidates -Compress
 
-$fallback = [string](Get-PropOrDefault $flclashCfg "fallbackPolicy" "direct")
+$fallback = [string](Get-PropOrDefault $flclashCfg "fallbackPolicy" "subscription")
 if ($fallback -cnotin @("direct", "subscription", "residential", "reject")) { throw "不支持的 fallbackPolicy：$fallback" }
+
+$aiBrowserProcessesJson = if ($aiBrowserProcesses.Count -eq 0) {
+    "[]"
+} elseif ($aiBrowserProcesses.Count -eq 1) {
+    "[" + (ConvertTo-JsString $aiBrowserProcesses[0]) + "]"
+} else {
+    ConvertTo-Json -InputObject $aiBrowserProcesses -Compress
+}
 
 $proxyNamesArray = "[" + ($proxyNames -join ", ") + "]"
 $proxiesBlockStr = ($proxyBlocks -join "`r`n")
@@ -148,6 +230,7 @@ $proxiesBlockStr = ($proxyBlocks -join "`r`n")
 $tpl = [System.IO.File]::ReadAllText($tplPath, [System.Text.Encoding]::UTF8)
 $tpl = $tpl.Replace("{{IP_MODE_JSON}}", (ConvertTo-JsString $effectiveMode))
 $tpl = $tpl.Replace("{{FALLBACK_JSON}}", (ConvertTo-JsString $fallback))
+$tpl = $tpl.Replace("{{AI_BROWSER_PROCESSES_JSON}}", $aiBrowserProcessesJson)
 $rendered = $tpl.Replace("{{AIRPORT_GROUPS_JSON}}", $airportCandidatesJson)
 $rendered = $rendered.Replace("{{PROXY_NAMES_ARRAY}}", $proxyNamesArray)
 $rendered = $rendered.Replace("{{PROXIES_BLOCK}}", $proxiesBlockStr)
@@ -241,7 +324,7 @@ Write-Host "  2. 切到 FlClash「配置」页 → 点当前订阅菜单 → 更
 if ($effectiveMode -eq "static") {
     Write-Host "  3. 在 FlClash「代理」页的「美国住宅出口」组里，确认已选中你的主力静态住宅 IP"
 } elseif ($effectiveMode -eq "follow") {
-    Write-Host "  3. 直接在 FlClash 当前机场策略组里选择节点，AI 与 Firefox 会自动跟随"
+    Write-Host "  3. 直接在 FlClash 当前机场策略组里选择节点，AI 与已选专用浏览器会自动跟随"
 } else {
     Write-Host "  3. 在 FlClash「代理」页的「AI专属出口」组里，自由选择一个稳定节点（如美国/日本/单跳 VPS）"
 }

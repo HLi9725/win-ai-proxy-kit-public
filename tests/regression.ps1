@@ -297,6 +297,102 @@ Restore-KitChanges
 $domStaticRejected = $false
 try { & "$dir\02-flclash.ps1" -ConfigPath $domPhFile -IpMode static -NoClipboard -NonInteractive } catch { $domStaticRejected = $true }
 Assert-Check $domStaticRejected 'explicit static mode rejects example.com placeholder host'
+
+# (l) Default fallbackPolicy when omitted is 'subscription' and default aiBrowsers is ['firefox.exe']
+$defCfg = [ordered]@{
+    proxy = [ordered]@{ host='127.0.0.1'; port=7890; bypassDomains=@('localhost') }
+    flclash = [ordered]@{ ipMode='subscription' }
+}
+$defFile = "$tmpRoot\default-sub-browser.json"
+$defCfg | ConvertTo-Json -Depth 5 | Set-Content $defFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -NoClipboard -NonInteractive
+$defJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+($defJs + "`n" + @'
+const assert=require('assert');
+const c1=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}],rules:['DOMAIN-SUFFIX,youtube.com,My VPN','MATCH,DIRECT']});
+assert(c1.rules.includes('DOMAIN-SUFFIX,youtube.com,My VPN'));
+assert(c1.rules.includes('DOMAIN-SUFFIX,ping0.cc,AI专属出口'));
+assert(c1.rules.includes('PROCESS-NAME,firefox.exe,AI专属出口'));
+assert(!c1.rules.some(r=>r.includes('chrome.exe') || r.includes('msedge.exe')));
+assert.equal(c1.rules[c1.rules.length-1], 'MATCH,DIRECT');
+
+// No MATCH in original subscription -> appends MATCH,<proxy> (not AI专属出口)
+const c2=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}],rules:['DOMAIN-SUFFIX,youtube.com,My VPN']});
+assert.equal(c2.rules[c2.rules.length-1], 'MATCH,My VPN');
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'default fallbackPolicy=subscription preserves airport rules and ping0.cc + firefox.exe'
+Restore-KitChanges
+
+# (m) Static mode + fallbackPolicy=subscription with NO MATCH rule -> MATCH,<proxy> (never leaks to residential)
+$stNoMatchCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$stNoMatchCfg.flclash.fallbackPolicy = 'subscription'
+$stNoMatchCfg.flclash.airportGroupCandidates = @('My VPN')
+$stNoMatchCfg.residentialProxies[0].server = '198.18.0.10'
+$stNoMatchCfg.residentialProxies[0].username = 'demo-user'
+$stNoMatchCfg.residentialProxies[0].password = 'private-marker'
+$stNoMatchCfg.residentialProxies[0].enabled = $true
+if ($stNoMatchCfg.residentialProxies.Count -gt 1) { $stNoMatchCfg.residentialProxies[1].enabled = $false }
+$stNoMatchFile = "$tmpRoot\static-nomatch.json"
+$stNoMatchCfg | ConvertTo-Json -Depth 10 | Set-Content $stNoMatchFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $stNoMatchFile -IpMode static -NoClipboard -NonInteractive
+$stNoMatchJs = Unprotect-KitText ([IO.File]::ReadAllText("$tmpRoot\output\flclash-override.js.dpapi"))
+($stNoMatchJs + "`n" + @'
+const assert=require('assert');
+const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}],rules:['DOMAIN-SUFFIX,youtube.com,My VPN']});
+assert.equal(c.rules[c.rules.length-1], 'MATCH,My VPN');
+assert(c.rules.includes('DOMAIN-SUFFIX,ping0.cc,美国住宅出口'));
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'static mode subscription fallback with no MATCH uses base proxy group'
+Restore-KitChanges
+
+# (n) -AiBrowsers chrome,edge adds chrome.exe and msedge.exe and excludes firefox.exe
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -AiBrowsers 'chrome,edge' -NoClipboard -NonInteractive
+$ceJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+($ceJs + "`n" + @'
+const assert=require('assert');
+const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}]});
+assert(c.rules.includes('PROCESS-NAME,chrome.exe,AI专属出口'));
+assert(c.rules.includes('PROCESS-NAME,msedge.exe,AI专属出口'));
+assert(!c.rules.some(r=>r.includes('PROCESS-NAME,firefox.exe')));
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'AiBrowsers chrome,edge selects Chrome and Edge without Firefox'
+Restore-KitChanges
+
+# (o) -AiBrowsers none outputs zero browser PROCESS-NAME rules
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -AiBrowsers 'none' -NoClipboard -NonInteractive
+$noneJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+($noneJs + "`n" + @'
+const assert=require('assert');
+const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}]});
+assert(!c.rules.some(r=>/PROCESS-NAME,(firefox|chrome|msedge|iexplore)\.exe/.test(r)));
+assert(c.rules.includes('DOMAIN-SUFFIX,ping0.cc,AI专属出口'));
+assert(c.rules.includes('DOMAIN-SUFFIX,claude.ai,AI专属出口'));
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'AiBrowsers none emits zero browser process rules'
+Restore-KitChanges
+
+# (p) Explicit empty array aiBrowsers: [] in config emits zero browser PROCESS-NAME rules
+$emptyBrCfg = [ordered]@{
+    proxy = [ordered]@{ host='127.0.0.1'; port=7890; bypassDomains=@('localhost') }
+    flclash = [ordered]@{ ipMode='subscription'; aiBrowsers=@() }
+}
+$emptyBrFile = "$tmpRoot\empty-browser.json"
+$emptyBrCfg | ConvertTo-Json -Depth 5 | Set-Content $emptyBrFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $emptyBrFile -NoClipboard -NonInteractive
+$emptyBrJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+($emptyBrJs + "`n" + @'
+const assert=require('assert');
+const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}]});
+assert(!c.rules.some(r=>/PROCESS-NAME,(firefox|chrome|msedge|iexplore)\.exe/.test(r)));
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'explicit empty aiBrowsers array respected'
+Restore-KitChanges
+
+# (q) Invalid -AiBrowsers opera throws error
+$badBrowserRejected = $false
+try { & "$dir\02-flclash.ps1" -ConfigPath $defFile -AiBrowsers 'opera' -DryRun -NoClipboard -NonInteractive } catch { $badBrowserRejected = $true }
+Assert-Check $badBrowserRejected 'invalid AiBrowsers option rejected'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

@@ -3,6 +3,7 @@ const main = (config) => {
   const ipMode = {{IP_MODE_JSON}}; // "follow" | "subscription" | "static"
   const airportCandidates = {{AIRPORT_GROUPS_JSON}};
   const fallback = {{FALLBACK_JSON}};
+  const aiBrowserProcesses = {{AI_BROWSER_PROCESSES_JSON}};
   const residentialNodeNames = {{PROXY_NAMES_ARRAY}};
   const removeNames = new Set(["美国原生住宅IP", ...residentialNodeNames]);
   const reservedGroupNames = new Set(["美国住宅出口", "AI专属出口"]);
@@ -142,7 +143,9 @@ const main = (config) => {
       ? "MATCH,DIRECT"
       : fallback === "reject"
         ? "MATCH,REJECT"
-        : `MATCH,${aiTarget}`;
+        : fallback === "subscription"
+          ? `MATCH,${proxy}`
+          : `MATCH,${aiTarget}`;
 
   config["proxy-groups"] = existingGroups;
   config["find-process-mode"] = "strict";
@@ -179,8 +182,10 @@ const main = (config) => {
     `DOMAIN-SUFFIX,gemini.google.com,${aiTarget}`,
     `DOMAIN-SUFFIX,aistudio.google.com,${aiTarget}`,
 
-    // Firefox 专用浏览器（金融 + AI 全走指定出口，不漏子域名）
-    `PROCESS-NAME,firefox.exe,${aiTarget}`,
+    // 专用浏览器（全流量走指定 AI 出口，不漏子域名；可在配置或菜单 [2] 中自选）
+    ...(Array.isArray(aiBrowserProcesses)
+      ? aiBrowserProcesses.map((proc) => `PROCESS-NAME,${proc},${aiTarget}`)
+      : []),
 
     // Git / GitHub（大流量，走普通高速节点）
     `PROCESS-NAME,git.exe,${proxy}`,
@@ -244,6 +249,7 @@ const main = (config) => {
     `DOMAIN,api.ip.sb,${aiTarget}`,
     `DOMAIN-SUFFIX,ipinfo.io,${aiTarget}`,
     `DOMAIN-SUFFIX,ipify.org,${aiTarget}`,
+    `DOMAIN-SUFFIX,ping0.cc,${aiTarget}`,
 
     ...inherited,
     ...(inherited.some((rule) => catchAll.test(rule)) ? [] : [lastRule]),

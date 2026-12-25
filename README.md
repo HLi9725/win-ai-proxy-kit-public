@@ -21,7 +21,7 @@ flowchart LR
     C --> D["美国住宅出口<br/>静态住宅 IP 主备 (SOCKS5)"]
     D --> E
     B -->|"Git / GitHub"| C
-    B -->|"未匹配流量 (默认 direct)"| F["本地直连 / 公司内网"]
+    B -->|"其他流量 (默认保留订阅规则)"| F["机场规则 / 国内直连"]
 ```
 
 ---
@@ -148,11 +148,17 @@ win-ai-proxy-kit-public/
 
 ## `flclash.ipMode`（三种开箱可用出口模式）与 `fallbackPolicy` 策略
 
-在菜单 **`[2]` 生成 / 更新 FlClash 覆写脚本** 时，可直接交互选择：
-- **`[1] 跟随当前机场节点`**（`ipMode: "follow"`）：不注入 SOCKS5 节点、不新建额外策略组，AI 与 Firefox 直接跟随 FlClash 当前策略组所选节点，无需额外配置。
-- **`[2] AI 独立选择节点（推荐）`**（`ipMode: "subscription"`）：适合只有普通机场订阅或单跳 VPS 的用户——不注入 SOCKS5 节点，自动创建 **`AI专属出口`** 策略组（自动过滤剩余流量/到期提示等非节点条目，支持 `proxy-providers` 动态订阅），无需填写 `residentialProxies` 账密，`expectedExitIps` 可留空 `[]`。
-- **`[3] 静态住宅 IP`**（`ipMode: "static"`）：注入链式 SOCKS5 节点（`dialer-proxy`），创建 **`美国住宅出口`** 策略组实现主备热备；输出文件使用当前用户 DPAPI 加密保存，并自动拦截占位 IP/账号及非法端口。
-- 默认 **`auto`**：仅当存在 `config.local.json` 且含已启用、非占位的有效 `residentialProxies` 时使用 `static`，否则自动使用 `subscription`。公开仓库 `config.example.json` 默认禁用示例住宅节点，复制即用不会误入静态模式。
+在菜单 **`[2]` 生成 / 更新 FlClash 覆写脚本** 时，可交互选择 **出口模式** 与 **AI 专用浏览器**：
+- **出口模式（`flclash.ipMode`）**：
+  - **`[1] 跟随当前机场节点`**（`ipMode: "follow"`）：不注入 SOCKS5 节点、不新建额外策略组，AI 与已选专用浏览器直接跟随 FlClash 当前策略组所选节点，无需额外配置。
+  - **`[2] AI 独立选择节点（推荐）`**（`ipMode: "subscription"`）：适合只有普通机场订阅或单跳 VPS 的用户——不注入 SOCKS5 节点，自动创建 **`AI专属出口`** 策略组（自动过滤剩余流量/到期提示等非节点条目，支持 `proxy-providers` 动态订阅），无需填写 `residentialProxies` 账密，`expectedExitIps` 可留空 `[]`。
+  - **`[3] 静态住宅 IP`**（`ipMode: "static"`）：注入链式 SOCKS5 节点（`dialer-proxy`），创建 **`美国住宅出口`** 策略组实现主备热备；输出文件使用当前用户 DPAPI 加密保存，并自动拦截占位 IP/账号及非法端口。
+  - 默认 **`auto`**：仅当存在 `config.local.json` 且含已启用、非占位的有效 `residentialProxies` 时使用 `static`，否则自动使用 `subscription`。公开仓库 `config.example.json` 默认禁用示例住宅节点，复制即用不会误入静态模式。
+- **AI 专用浏览器（`flclash.aiBrowsers`，支持多选）**：
+  - 可在菜单 `[2]` 交互选择或配置为 `["firefox"]`（默认）、`["chrome"]`、`["edge"]`、`["ie"]`、多选组合（如 `["firefox", "chrome"]`），或 `[]` / `none`（不指定专用浏览器）。
+  - **无需按浏览器版本适配**：FlClash 匹配的是固定进程名（`firefox.exe` / `chrome.exe` / `msedge.exe` / `iexplore.exe`），浏览器自动升级后依然生效。
+  - 选中的浏览器 **全流量** 走指定 AI 出口（不漏第三方登录/风控/支付子域名）；未选中的浏览器保留机场原有规则，日常国内外分流互不干扰。
+  - **WebRTC 防泄露**：Firefox 由初始化 `[1]` 自动写入 `user.js` 禁用 WebRTC；若选用 Chrome / Edge 作为 AI 专用浏览器，建议安装 WebRTC Control 等扩展进一步防泄露。
 
 **机场策略组自动识别**：脚本优先匹配 `airportGroupCandidates`；未命中时自动选择订阅中的首个 `select` 策略组（或首个策略组）；若订阅没有任何 `proxy-groups`、只有独立节点或 `proxy-providers`，会自动创建 `默认代理` 策略组，并清理已有策略组中对 `美国住宅出口` / `AI专属出口` 的循环引用。体检脚本（`05-doctor.ps1`）会区分「动态出口 IP（未限定固定 IP）」与「静态固定出口 IP」。
 
@@ -160,9 +166,9 @@ win-ai-proxy-kit-public/
 
 | 取值 | 行为 | 适用场景 |
 | :--- | :--- | :--- |
-| `direct`（**默认**） | 仅白名单内的 AI / Firefox / GitHub 走代理，其余全部 `MATCH,DIRECT` 直连 | 推荐，避免杂流量拖慢网速或污染住宅 IP |
-| `subscription` | 保留订阅原有具体规则和兜底规则 | 希望保留机场自带分流列表 |
-| `residential` | 保留订阅具体规则（不含兜底），其余未匹配流量兜底到 `美国住宅出口` | 强兜底住宅出口（可能增加流量消耗与延迟） |
+| `subscription`（**默认**） | 优先走 AI 规则，其余保留机场订阅原有具体规则和兜底规则（若原订阅无 `MATCH` 则兜底到基础策略组，不消耗住宅 IP） | **推荐**，Chrome / Edge / Firefox 均能正常刷普通外网且国内直连，同时 AI 流量仍走指定 AI 出口 |
+| `direct` | 仅白名单内的 AI / 专用浏览器 / GitHub 走代理，其余全部 `MATCH,DIRECT` 直连 | 极简白名单模式，避免杂流量走代理或污染住宅 IP（未选作专用的浏览器将无法访问白名单外的外网） |
+| `residential` | 保留订阅具体规则（不含兜底），其余未匹配流量兜底到当前 AI 出口组 | 强兜底 AI / 住宅出口（可能增加流量消耗与延迟） |
 | `reject` | 保留订阅具体规则（不含兜底），其余未匹配流量 `MATCH,REJECT` | 严格防泄露测试环境 |
 
 ---
