@@ -6,7 +6,19 @@
       "localhost",
       "127.0.0.1",
       "::1",
-      "*.company.internal"
+      "*.company.internal",
+      "*.workbuddy.cn",
+      "*.codebuddy.cn",
+      "*.tencent.com",
+      "*.tencentcloudapi.com",
+      "*.myqcloud.com",
+      "*.deepseek.com",
+      "*.moonshot.cn",
+      "*.doubao.com",
+      "*.volces.com",
+      "*.aliyuncs.com",
+      "*.baidubce.com",
+      "*.bigmodel.cn"
     ],
     "winInetBypassExtra": [
       "*company.internal"

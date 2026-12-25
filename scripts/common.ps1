@@ -110,10 +110,12 @@ function Get-ProxyUrl {
 
 function Get-NoProxyString {
     param($Config)
-    foreach ($domain in $Config.proxy.bypassDomains) {
+    $domains = @(Get-PropOrDefault (Get-PropOrDefault $Config "proxy" $null) "bypassDomains" @("localhost", "127.0.0.1", "::1") | Where-Object { $_ })
+    if ($domains.Count -eq 0) { $domains = @("localhost", "127.0.0.1", "::1") }
+    foreach ($domain in $domains) {
         if ($domain -notmatch '^[\w.*:\[\]/-]+$') { throw '不支持的绕过域名格式' }
     }
-    return ($Config.proxy.bypassDomains -join ",")
+    return ($domains -join ",")
 }
 
 function Test-FlClashConfigured {

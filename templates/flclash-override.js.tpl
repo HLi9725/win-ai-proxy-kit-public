@@ -305,6 +305,22 @@ const main = (config) => {
     "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
     "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
 
+    // 国内 AI 客户端与服务（强制直连，不走海外代理）
+    "PROCESS-NAME,WorkBuddy.exe,DIRECT",
+    "PROCESS-NAME,CodeBuddy.exe,DIRECT",
+    "PROCESS-NAME,Doubao.exe,DIRECT",
+    "PROCESS-NAME,Yuanbao.exe,DIRECT",
+    "DOMAIN-SUFFIX,workbuddy.cn,DIRECT",
+    "DOMAIN-SUFFIX,codebuddy.cn,DIRECT",
+    "DOMAIN-SUFFIX,tencentcloudapi.com,DIRECT",
+    "DOMAIN-SUFFIX,deepseek.com,DIRECT",
+    "DOMAIN-SUFFIX,moonshot.cn,DIRECT",
+    "DOMAIN-SUFFIX,doubao.com,DIRECT",
+    "DOMAIN-SUFFIX,volces.com,DIRECT",
+    "DOMAIN-SUFFIX,aliyuncs.com,DIRECT",
+    "DOMAIN-SUFFIX,baidubce.com,DIRECT",
+    "DOMAIN-SUFFIX,bigmodel.cn,DIRECT",
+
     // Codex / ChatGPT / OpenAI
     `PROCESS-NAME,ChatGPT.exe,${aiTarget}`,
     `PROCESS-NAME,codex.exe,${aiTarget}`,

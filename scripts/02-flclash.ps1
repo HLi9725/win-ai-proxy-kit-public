@@ -367,7 +367,11 @@ if (-not $SkipVerify) {
         if ($vAns -match "^[nN]$") { $runVerify = $false }
     }
     if ($runVerify) {
-        $docParams = @{ Scope = "flclash" }
+        $docParams = @{
+            Scope           = "flclash"
+            EffectiveIpMode = $effectiveMode
+            AiBrowsers      = if ($aiBrowserProcesses.Count -gt 0) { $aiBrowserProcesses } else { @("none") }
+        }
         if ($ConfigPath) { $docParams["ConfigPath"] = $ConfigPath }
         & (Join-Path $PSScriptRoot "05-doctor.ps1") @docParams
     }

@@ -83,8 +83,7 @@ Write-Utf8NoBom $ff $initial
 $ffLog = & "$dir\04-firefox-privacy.ps1" *>&1 | Out-String
 Assert-Check ($ffLog -match '1/1 个配置目录已保护') 'firefox auto-verify passes'
 $updated = [IO.File]::ReadAllText($ff)
-$ffLog = & "$dir\04-firefox-privacy.ps1" *>&1 | Out-String
-Assert-Check ($ffLog -match '1/1 个配置目录已保护') 'firefox auto-verify passes'
+& "$dir\04-firefox-privacy.ps1" -SkipVerify
 Assert-Check ((Get-WebRtcState $updated) -eq 'false' -and $updated -ceq [IO.File]::ReadAllText($ff)) 'Firefox precedence and idempotence'
 foreach ($policy in 'direct','subscription','reject','residential') {
     $cfg.flclash.fallbackPolicy = $policy
@@ -589,6 +588,39 @@ Assert-Check ($docPpx -match '首条为 FlClash Anti-Loop') 'doctor Scope=proxif
 Remove-Item "$tmpRoot\output\FlClash-AI.ppx" -Force -ErrorAction SilentlyContinue
 $docInit = & "$dir\05-doctor.ps1" -ConfigPath $defFile -Scope init *>&1 | Out-String
 Assert-Check ($docInit -match '环境初始化结果自动校验') 'doctor Scope=init runs cleanly under StrictMode'
+
+# (Domestic vs Overseas AI) WorkBuddy / CodeBuddy / DeepSeek / Kimi direct before node.exe & openai.com
+$exCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+Assert-Check (($exCfg.proxy.bypassDomains -contains '*.workbuddy.cn') -and ($exCfg.proxy.bypassDomains -contains '*.deepseek.com')) 'config.example.json bypasses domestic AI domains'
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -NoClipboard -NonInteractive -SkipVerify
+$aiSepJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+($aiSepJs + "`n" + @'
+const assert=require('assert');
+const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}]});
+const wbIdx=c.rules.indexOf('PROCESS-NAME,WorkBuddy.exe,DIRECT');
+const nodeIdx=c.rules.findIndex(r=>r.startsWith('PROCESS-NAME,node.exe,'));
+const oaiIdx=c.rules.findIndex(r=>r.startsWith('DOMAIN-SUFFIX,openai.com,'));
+assert(wbIdx >= 0 && wbIdx < nodeIdx && wbIdx < oaiIdx);
+for (const r of [
+  'PROCESS-NAME,CodeBuddy.exe,DIRECT',
+  'DOMAIN-SUFFIX,workbuddy.cn,DIRECT',
+  'DOMAIN-SUFFIX,deepseek.com,DIRECT',
+  'DOMAIN-SUFFIX,moonshot.cn,DIRECT',
+  'DOMAIN-SUFFIX,tencentcloudapi.com,DIRECT'
+]) assert(c.rules.includes(r), 'missing ' + r);
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'domestic AI clients and domains routed DIRECT before overseas AI rules'
+Restore-KitChanges
+
+# (Auto-Verify boundary fixes) Missing bypassDomains + EffectiveIpMode + AiBrowsers
+$minCfg = [ordered]@{
+    proxy = [ordered]@{ host='127.0.0.1'; port=7890 }
+    flclash = [ordered]@{ ipMode='subscription' }
+}
+$minFile = "$tmpRoot\minimal-nobypass.json"
+$minCfg | ConvertTo-Json -Depth 5 | Set-Content $minFile -Encoding UTF8
+$minDoc = & "$dir\05-doctor.ps1" -ConfigPath $minFile -Scope flclash -EffectiveIpMode subscription -AiBrowsers 'chrome' *>&1 | Out-String
+Assert-Check ($minDoc -match 'FlClash 覆写配置自动校验') 'doctor handles omitted bypassDomains with EffectiveIpMode and AiBrowsers under StrictMode'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

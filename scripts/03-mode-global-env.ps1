@@ -18,6 +18,10 @@ $proxyUrl = Get-ProxyUrl -Config $config
 $noProxy = Get-NoProxyString -Config $config
 
 if (-not $Apply) {
+    Write-Host ""
+    Write-Warn "提示：模式 2 会对所有读取环境变量的软件生效；关闭 FlClash 时，不在 NO_PROXY 中的软件会报 ECONNREFUSED 127.0.0.1:$($config.proxy.port)。"
+    Write-Info "默认已在 NO_PROXY 中放行常见国内 AI 服务域名（WorkBuddy / CodeBuddy / DeepSeek / Kimi / 豆包 / 通义 / 智谱 / 腾讯云等）。"
+    Write-Info "若希望国内软件 100% 零干扰且无需常驻开启 FlClash，建议改选模式 1（独立代理启动器）。"
     $ans = Read-Host "即将写入 5 个 User 级全局代理环境变量（指向 $proxyUrl），确认继续？(y/N)"
     if ($ans -notmatch "^[yY]$") {
         Write-Info "已取消。"

@@ -35,7 +35,7 @@ flowchart LR
   3. 无法访问 GitHub 时自动打开官方 Releases 页面引导手动下载。
 - **最新 FlClash 覆写规则生成**：
   - 自动识别任意机场策略组、独立节点与 `proxy-providers` 动态订阅，支持三种出口模式：`follow`（跟随当前机场节点）、`AI专属出口`（独立选点，推荐，自动过滤流量/到期提示节点）与可选的 `美国住宅出口`（静态住宅 IP `dialer-proxy` 链式热备）；
-  - 覆盖 Codex/ChatGPT/OpenAI、Antigravity/Gemini/Google Cloud SDK、Firefox、Git/GitHub、Cursor、Claude（含 `Claude.exe`、`claude.exe`、`claude-desktop.exe`、`claude-ssh-proxy.exe`、`claude.com`、`claudeusercontent.com`）、Grok/Grok Bot、Meta/Muse from Meta 及常见 IP 检测站点；
+  - **国内外 AI 明确分流**：国外 AI（Codex/ChatGPT/OpenAI、Antigravity/Gemini/Google Cloud SDK、Cursor、Claude 全家桶、Grok/Grok Bot、Meta/Muse from Meta）走指定 AI 出口；国内 AI（WorkBuddy、CodeBuddy、DeepSeek、Kimi、豆包、通义、智谱、元宝、腾讯云 API 等）在 `NO_PROXY` 与 FlClash 顶部规则中双重直连放行；
   - 生成前通过 `node --check -` 标准输入校验语法，避免凭据出现在命令行参数或日志中；
   - 加密副本使用 **.NET 原生 DPAPI（`ProtectedData`，无 65K 长度限制）** 存于 `output\flclash-override.js.dpapi`。
 - **三种代理模式自由切换、互斥清理**：可随时在独立启动器、全局用户环境变量、Proxifier 透明代理间切换。
@@ -147,6 +147,8 @@ win-ai-proxy-kit-public/
 | **模式 3：Proxifier 透明代理** | ✅ 直接点原版图标 | ✅ 通常兼容 | ⚠️ 需停用规则/退出 | ✅ 底层劫持 | 约 \$39.95 买断（31 天试用），用户自行官网下载 |
 
 > **说明**：传统浏览器（如 Firefox / Chrome / Edge）直接读取 Windows 系统代理，无论采用哪种模式，只要 FlClash 系统代理开启都会正常按规则分流。
+>
+> **国内 AI 与模式 2 提示**：WorkBuddy、CodeBuddy、DeepSeek、Kimi、豆包、通义、智谱、元宝等国内 AI 已默认加入 `proxy.bypassDomains`（`NO_PROXY`）和 FlClash 顶部直连规则；若使用 **模式 2** 时关闭了 FlClash，任何不在 `NO_PROXY` 里的软件都会报 `ECONNREFUSED 127.0.0.1:7890`。如果不想常驻开启 FlClash，请改用 **模式 1（独立代理启动器）**，或将对应域名补进 `proxy.bypassDomains`。
 
 ---
 

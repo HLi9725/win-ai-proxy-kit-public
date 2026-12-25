@@ -1,6 +1,8 @@
 ﻿param(
     [string]$ConfigPath = "",
-    [ValidateSet("all", "init", "flclash", "launchers", "global-env", "proxifier", "firefox")][string]$Scope = "all"
+    [ValidateSet("all", "init", "flclash", "launchers", "global-env", "proxifier", "firefox")][string]$Scope = "all",
+    [ValidateSet("", "follow", "subscription", "static")][string]$EffectiveIpMode = "",
+    [string[]]$AiBrowsers = @()
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -142,7 +144,9 @@ function Test-ExitIpStep {
             $info = $resp | ConvertFrom-Json
             $ip = [string]$info.ip
             $expectedList = @(Get-PropOrDefault $config "expectedExitIps" @() | Where-Object { $_ })
-            if ($expectedList.Count -eq 0) {
+            if ($EffectiveIpMode -in @("follow", "subscription")) {
+                Report-Ok "动态出口 IP 连通正常：$ip ($($info.country) $($info.region) | $($info.org))（当前为非静态 IP 模式）"
+            } elseif ($expectedList.Count -eq 0) {
                 Report-Ok "动态出口 IP 连通正常：$ip ($($info.country) $($info.region) | $($info.org))（未限定固定 IP）"
             } elseif ($expectedList -contains $ip) {
                 Report-Ok "静态固定出口 IP 符合预期：$ip ($($info.country) $($info.region) | $($info.org))"
@@ -191,12 +195,17 @@ function Test-AiProcessLeaksStep {
 
 function Test-AiBrowserLeaksStep {
     $flclashCfg = Get-PropOrDefault $config "flclash" $null
-    $hasAiBrowsersProp = ($null -ne $flclashCfg) -and ($null -ne $flclashCfg.PSObject.Properties["aiBrowsers"])
-    $cfgBrowsers = if ($hasAiBrowsersProp) { @($flclashCfg.aiBrowsers) } else { @("firefox") }
+    $cfgBrowsers = if ($AiBrowsers.Count -gt 0) {
+        $AiBrowsers
+    } else {
+        $hasAiBrowsersProp = ($null -ne $flclashCfg) -and ($null -ne $flclashCfg.PSObject.Properties["aiBrowsers"])
+        if ($hasAiBrowsersProp) { @($flclashCfg.aiBrowsers) } else { @("firefox") }
+    }
     $browserProcNames = New-Object System.Collections.Generic.List[string]
     foreach ($b in $cfgBrowsers) {
         foreach ($tok in (([string]$b) -split '[,，、;\s]+')) {
             $t = $tok.Trim().ToLowerInvariant()
+            if ($t -eq "none") { return }
             switch ($t) {
                 "firefox"      { $bn = "firefox" }
                 "firefox.exe"  { $bn = "firefox" }
