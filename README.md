@@ -10,14 +10,16 @@
 
 现代 AI 桌面端与 CLI 工具（Claude Desktop / Claude Code、Cursor / Grok Build、Grok Bot、Antigravity、ChatGPT / Codex 等）的后端大多基于 **Node.js 24+ / Go / Rust / Python**，**默认忽略 Windows 系统代理（WinINET 注册表）**，导致“浏览器能走代理、AI 软件或子进程却直连失败/泄露真实 IP”。
 
-在**不开虚拟网卡（TUN）**的前提下（避免与公司 Fortinet 等 SSL VPN 路由冲突），本项目提供 **3 种可自由切换、可按快照回滚** 的代理方案，**普通机场订阅开箱即用**（支持 `follow` 跟随当前节点或 `AI专属出口` 独立选点），并可选增强 **「高速中转 + 双静态住宅 IP 热备」** 的 FlClash 覆写脚本。
+在 **不开虚拟网卡（TUN）** 的前提下（避免与公司 Fortinet 等 SSL VPN 路由冲突），本项目提供 **3 种可自由切换、可按快照回滚** 的代理方案，**普通机场订阅开箱即用**（支持 `follow` 跟随当前节点或 `AI专属出口` 独立选点），并可选增强 **「高速中转 + 双静态住宅 IP 热备」** 的 FlClash 覆写脚本。
 
 ```mermaid
 flowchart LR
     A["AI 桌面端 / CLI / Firefox"] --> B["FlClash 本地代理<br/>127.0.0.1:7890"]
-    B -->|"AI / 专用浏览器"| C["第一跳高速中转<br/>(Proxy / 手动选择)"]
-    C --> D["静态住宅 IP 热备<br/>主力 / 备用 (SOCKS5)"]
-    D --> E["目标服务<br/>Claude / OpenAI / Cursor / Grok / Meta"]
+    B -->|"AI / 专用浏览器 (开箱即用)"| M["AI专属出口 / 当前策略组<br/>自动识别策略组 / 节点 / Providers"]
+    M --> E["目标服务<br/>Claude / OpenAI / Cursor / Grok / Meta"]
+    B -->|"AI / 专用浏览器 (可选增强)"| C["第一跳高速中转<br/>自动识别基础策略组"]
+    C --> D["美国住宅出口<br/>静态住宅 IP 主备 (SOCKS5)"]
+    D --> E
     B -->|"Git / GitHub"| C
     B -->|"未匹配流量 (默认 direct)"| F["本地直连 / 公司内网"]
 ```
