@@ -37,11 +37,14 @@ const main = (config) => {
     );
     selectProxies = [...residentialNodeNames, proxy];
   } else {
-    // 无静态 IP 模式：不注入 SOCKS5 节点，将当前订阅的基础组和全部节点列入「AI专属出口」供自由选择
+    // 无静态 IP 模式：不注入 SOCKS5 节点，将当前订阅的基础组、其他策略组和全部节点列入「AI专属出口」供自由选择
+    const otherGroups = (config["proxy-groups"] || [])
+      .map((g) => g && g.name)
+      .filter((name) => name && name !== proxy && name !== "美国住宅出口" && name !== "AI专属出口");
     const subNodes = (config.proxies || [])
       .map((item) => item && item.name)
       .filter((name) => name && name !== proxy);
-    selectProxies = [proxy, ...Array.from(new Set(subNodes))];
+    selectProxies = [proxy, ...Array.from(new Set([...otherGroups, ...subNodes]))];
   }
 
   // 2. 添加可一键切换的 AI 出口策略组

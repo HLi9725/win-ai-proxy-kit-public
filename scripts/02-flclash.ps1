@@ -53,8 +53,11 @@ if (-not $chosenMode) {
     }
 }
 
+$usingExample = (-not $ConfigPath) -and (-not (Test-Path (Join-Path $root "config.local.json")))
 $effectiveMode = if ($chosenMode -eq "auto") {
-    if ($enabledProxies.Count -gt 0) { "static" } else { "subscription" }
+    if ($usingExample -and -not $DryRun) { "subscription" }
+    elseif ($enabledProxies.Count -gt 0) { "static" }
+    else { "subscription" }
 } else {
     $chosenMode
 }
@@ -78,6 +81,9 @@ if ($hasResidential) {
         $passJson = ConvertTo-JsString ([string]$p.password)
         $udpStr = if ((Get-PropOrDefault $p "udp" $true) -eq $false) { "false" } else { "true" }
         $portNum = [int]$p.port
+        if ($portNum -lt 1 -or $portNum -gt 65535) {
+            throw "静态住宅节点 $($p.name) 端口无效：$portNum"
+        }
 
         $proxyNames.Add($nameJson)
         $block = @"

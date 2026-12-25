@@ -148,10 +148,10 @@ $OutputEncoding = [Text.UTF8Encoding]::new($false)
 ($subJs + "`n" + @'
 const assert=require('assert');
 const origProxies=[{name:'HK-01',type:'ss'},{name:'US-01',type:'ss'}];
-const c=main({'proxy-groups':[{name:'test'}],proxies:origProxies.slice(),rules:['DOMAIN,internal,DIRECT','MATCH,DIRECT']});
+const c=main({'proxy-groups':[{name:'test'},{name:'US-Auto'}],proxies:origProxies.slice(),rules:['DOMAIN,internal,DIRECT','MATCH,DIRECT']});
 assert.equal(c.proxies.length, 2);
 assert.equal(c['proxy-groups'][0].name, 'AI专属出口');
-assert.deepEqual(c['proxy-groups'][0].proxies, ['test','HK-01','US-01']);
+assert.deepEqual(c['proxy-groups'][0].proxies, ['test','US-Auto','HK-01','US-01']);
 assert(c.rules.some(r=>r.includes('Claude.exe,AI专属出口')));
 assert(c.rules.some(r=>r.includes('firefox.exe,AI专属出口')));
 assert.equal(c.rules[c.rules.length-1], 'MATCH,DIRECT');
@@ -166,6 +166,15 @@ $subCfg | ConvertTo-Json -Depth 10 | Set-Content $subCfgFile -Encoding UTF8
 Assert-Check (Test-Path $subOut) 'auto mode with empty residentialProxies generates plain override'
 Restore-KitChanges
 Assert-Check (!(Test-Path $subOut)) 'Restore-KitChanges cleans up auto-mode plain override'
+# Test invalid residential proxy port is rejected in static mode
+$badPortCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$badPortCfg.flclash.airportGroupCandidates = @('test')
+$badPortCfg.residentialProxies[0].port = 99999
+$badPortFile = "$tmpRoot\bad-port.json"
+$badPortCfg | ConvertTo-Json -Depth 10 | Set-Content $badPortFile -Encoding UTF8
+$badPortRejected = $false
+try { & "$dir\02-flclash.ps1" -ConfigPath $badPortFile -IpMode static -DryRun -NoClipboard -NonInteractive } catch { $badPortRejected = $true }
+Assert-Check $badPortRejected 'invalid residential port rejected'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

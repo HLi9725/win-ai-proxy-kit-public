@@ -20,7 +20,11 @@
     "fallbackPolicy": "direct",
     "airportGroupCandidates": [
       "Proxy",
-      "手动选择"
+      "手动选择",
+      "节点选择",
+      "🚀 节点选择",
+      "🔰 节点选择",
+      "Select"
     ]
   },
   "residentialProxies": [
