@@ -13,7 +13,7 @@ if (-not (Test-Path $tplPath)) {
     throw "未找到模板文件：$tplPath"
 }
 
-$bypassHosts = ($config.proxy.bypassDomains | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ }) -join "; "
+$bypassHosts = ((Get-NoProxyString -Config $config) -split ",") -join "; "
 $escHost = [System.Security.SecurityElement]::Escape([string]$config.proxy.host)
 $escPort = [System.Security.SecurityElement]::Escape([string]$config.proxy.port)
 $escBypass = [System.Security.SecurityElement]::Escape($bypassHosts)

@@ -2,23 +2,12 @@
   "proxy": {
     "host": "127.0.0.1",
     "port": 7890,
+    "bypassDomesticAi": true,
     "bypassDomains": [
       "localhost",
       "127.0.0.1",
       "::1",
-      "*.company.internal",
-      "*.workbuddy.cn",
-      "*.codebuddy.cn",
-      "*.tencent.com",
-      "*.tencentcloudapi.com",
-      "*.myqcloud.com",
-      "*.deepseek.com",
-      "*.moonshot.cn",
-      "*.doubao.com",
-      "*.volces.com",
-      "*.aliyuncs.com",
-      "*.baidubce.com",
-      "*.bigmodel.cn"
+      "*.company.internal"
     ],
     "winInetBypassExtra": [
       "*company.internal"

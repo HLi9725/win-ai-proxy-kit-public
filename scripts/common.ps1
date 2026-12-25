@@ -2,6 +2,18 @@
 
 $script:KitRoot = Split-Path -Parent $PSScriptRoot
 $script:ProxyEnvKeys = @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY")
+$script:BuiltinDomesticAiDomains = @(
+    "workbuddy.cn",
+    "codebuddy.cn",
+    "deepseek.com",
+    "moonshot.cn",
+    "doubao.com",
+    "volces.com",
+    "bigmodel.cn",
+    "baidubce.com",
+    "aliyuncs.com",
+    "tencentcloudapi.com"
+)
 
 function Get-KitRoot {
     return $script:KitRoot
@@ -108,14 +120,59 @@ function Get-ProxyUrl {
     return "http://$($Config.proxy.host):$($Config.proxy.port)"
 }
 
+function Get-DomesticAiDomains {
+    param($Config)
+    $proxyObj = Get-PropOrDefault $Config "proxy" $null
+    $enabled = Get-PropOrDefault $proxyObj "bypassDomesticAi" $true
+    if ($enabled -eq $false) { return @() }
+    return [string[]]$script:BuiltinDomesticAiDomains
+}
+
+function Add-UniqueDomain {
+    param(
+        [System.Collections.Generic.List[string]]$List,
+        [System.Collections.Generic.HashSet[string]]$Seen,
+        [string]$Entry
+    )
+    $t = $Entry.Trim()
+    if (-not $t) { return }
+    if ($t -notmatch '^[\w.*:\[\]/-]+$') { throw "不支持的绕过域名格式：$t" }
+    if ($Seen.Add($t.ToLowerInvariant())) {
+        $List.Add($t)
+    }
+}
+
 function Get-NoProxyString {
     param($Config)
-    $domains = @(Get-PropOrDefault (Get-PropOrDefault $Config "proxy" $null) "bypassDomains" @("localhost", "127.0.0.1", "::1") | Where-Object { $_ })
+    $proxyObj = Get-PropOrDefault $Config "proxy" $null
+    $domains = @(Get-PropOrDefault $proxyObj "bypassDomains" @("localhost", "127.0.0.1", "::1") | Where-Object { $_ })
     if ($domains.Count -eq 0) { $domains = @("localhost", "127.0.0.1", "::1") }
+    $list = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object System.Collections.Generic.HashSet[string]
     foreach ($domain in $domains) {
-        if ($domain -notmatch '^[\w.*:\[\]/-]+$') { throw '不支持的绕过域名格式' }
+        Add-UniqueDomain -List $list -Seen $seen -Entry ([string]$domain)
     }
-    return ($domains -join ",")
+    foreach ($d in @(Get-DomesticAiDomains -Config $Config)) {
+        Add-UniqueDomain -List $list -Seen $seen -Entry $d
+        Add-UniqueDomain -List $list -Seen $seen -Entry "*.$d"
+    }
+    return ($list -join ",")
+}
+
+function Get-WinInetBypassList {
+    param($Config)
+    $proxyObj = Get-PropOrDefault $Config "proxy" $null
+    $extras = @(Get-PropOrDefault $proxyObj "winInetBypassExtra" @() | Where-Object { $_ })
+    $list = New-Object System.Collections.Generic.List[string]
+    $seen = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($ex in $extras) {
+        Add-UniqueDomain -List $list -Seen $seen -Entry ([string]$ex)
+    }
+    foreach ($d in @(Get-DomesticAiDomains -Config $Config)) {
+        Add-UniqueDomain -List $list -Seen $seen -Entry $d
+        Add-UniqueDomain -List $list -Seen $seen -Entry "*.$d"
+    }
+    return [string[]]$list.ToArray()
 }
 
 function Test-FlClashConfigured {

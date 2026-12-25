@@ -65,19 +65,21 @@ function Test-WinInetStep {
     $pointsToFlClash = ($proxyEnable -eq 1) -and ($proxyServer -match "(?::|=)$proxyPort(\D|$)")
     if (-not $pointsToFlClash) {
         Report-Warn "Windows 系统代理未启用或未指向 $proxyHost`:$proxyPort，依赖系统代理的浏览器流量可能不会进入 FlClash（请开启 FlClash 系统代理）"
+    } elseif (-not $script:PortOpen) {
+        Report-Warn "FlClash 未运行但 Windows 系统代理仍指向 $proxyHost`:$proxyPort，依赖系统代理的软件可能断网（请启动 FlClash 或关闭系统代理）"
     } else {
         Report-Ok "Windows 系统代理已指向 $proxyHost`:$proxyPort"
     }
     $missingBypass = @()
-    foreach ($ex in @(Get-PropOrDefault $config.proxy "winInetBypassExtra" @())) {
+    foreach ($ex in @(Get-WinInetBypassList -Config $config)) {
         if ($ex -and ($proxyOverride -notlike "*$ex*")) {
             $missingBypass += $ex
         }
     }
     if ($missingBypass.Count -eq 0) {
-        Report-Ok "ProxyOverride 已包含配置的内网绕过域名"
+        Report-Ok "ProxyOverride 已包含内网与内置国内 AI 绕过域名"
     } else {
-        Report-Warn "ProxyOverride 缺少以下内网绕过域名：$($missingBypass -join ', ')"
+        Report-Warn "ProxyOverride 缺少以下绕过域名：$($missingBypass -join ', ')（重跑菜单 [2] 可自动补齐）"
     }
 }
 
@@ -92,6 +94,16 @@ function Test-GlobalEnvSummaryStep {
     if ($foundEnv.Count -gt 0) {
         Write-Info "当前全局代理环境变量（模式 2）："
         foreach ($line in $foundEnv) { Write-Host "  $line" }
+        if (-not $script:PortOpen) {
+            $staleEnv = @()
+            foreach ($k in @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")) {
+                $v = [Environment]::GetEnvironmentVariable($k, "User")
+                if ($v -ceq $proxyUrl) { $staleEnv += $k }
+            }
+            if ($staleEnv.Count -gt 0) {
+                Report-Warn "FlClash 未运行但存在指向 $proxyUrl 的全局代理环境变量（$($staleEnv -join ', ')），不在 NO_PROXY 中的软件将报 ECONNREFUSED $proxyHost`:$proxyPort（请启动 FlClash 或切回模式 1）"
+            }
+        }
     } else {
         Write-Info "当前无全局代理环境变量（模式 1 独立启动器 / 模式 3 Proxifier）"
     }

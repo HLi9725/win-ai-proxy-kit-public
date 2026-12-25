@@ -137,7 +137,7 @@ if (Test-Path $claudeAlias) {
 # 4. Antigravity
 $agExe = "$env:LOCALAPPDATA\Programs\antigravity\Antigravity.exe"
 if (Test-Path $agExe) {
-    $bypassSemi = ($config.proxy.bypassDomains | ForEach-Object { if ($_ -eq "::1") { "[::1]" } else { $_ } }) -join ";"
+    $bypassSemi = (($noProxy -split ",") | ForEach-Object { if ($_ -eq "::1") { "[::1]" } else { $_ } }) -join ";"
     $agCmdPath = Join-Path $desktop "Antigravity-Clash.cmd"
     $agCmd = @"
 @echo off

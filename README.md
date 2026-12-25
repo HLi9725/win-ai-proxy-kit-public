@@ -148,7 +148,15 @@ win-ai-proxy-kit-public/
 
 > **说明**：传统浏览器（如 Firefox / Chrome / Edge）直接读取 Windows 系统代理，无论采用哪种模式，只要 FlClash 系统代理开启都会正常按规则分流。
 >
-> **国内 AI 与模式 2 提示**：WorkBuddy、CodeBuddy、DeepSeek、Kimi、豆包、通义、智谱、元宝等国内 AI 已默认加入 `proxy.bypassDomains`（`NO_PROXY`）和 FlClash 顶部直连规则；若使用 **模式 2** 时关闭了 FlClash，任何不在 `NO_PROXY` 里的软件都会报 `ECONNREFUSED 127.0.0.1:7890`。如果不想常驻开启 FlClash，请改用 **模式 1（独立代理启动器）**，或将对应域名补进 `proxy.bypassDomains`。
+> **国内 AI 统一直连与关闭 FlClash 行为**：`scripts/common.ps1` 内置了统一的国内 AI 域名清单（`workbuddy.cn`、`codebuddy.cn`、`deepseek.com`、`moonshot.cn`、`doubao.com`、`volces.com`、`bigmodel.cn`、`baidubce.com`、`aliyuncs.com`、`tencentcloudapi.com`，可通过 `proxy.bypassDomesticAi: false` 关闭），**老用户已有 `config.local.json` 也会自动合并**，并同时写入 **根域名 + `*.子域名`** 到 `NO_PROXY`、Windows `ProxyOverride`、Proxifier `.ppx` 与 FlClash 顶部 `DIRECT` 规则（已移除过宽的 `tencent.com` / `myqcloud.com`）。
+>
+> | 应用 / 服务 | FlClash 开启 | FlClash 关闭时 |
+> | :--- | :---: | :---: |
+> | WorkBuddy / CodeBuddy / DeepSeek / Kimi / 豆包 / 元宝 | 直连 | 正常使用 |
+> | 国内办公软件 | 保持原有网络 | 正常使用 |
+> | Claude / Codex / Grok / Antigravity | 指定代理 | 依赖代理的功能不可用 |
+>
+> **模式推荐**：普通用户首选 **模式 1（独立启动器，⭐⭐⭐⭐⭐，零全局污染）**；需要进程级透明接管选 **模式 3（Proxifier，⭐⭐⭐⭐，需注意其 `node.exe` 规则）**；**模式 2（全局环境变量，⭐⭐）** 需保持 FlClash 常驻，否则不在 `NO_PROXY` 中的软件会报 `ECONNREFUSED 127.0.0.1:7890`（体检 `[6]` 会自动告警关闭代理后的残留设置）。
 
 ---
 

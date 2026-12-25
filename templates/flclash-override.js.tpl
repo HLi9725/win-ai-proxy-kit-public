@@ -4,6 +4,7 @@ const main = (config) => {
   const airportCandidates = {{AIRPORT_GROUPS_JSON}};
   const fallback = {{FALLBACK_JSON}};
   const aiBrowserProcesses = {{AI_BROWSER_PROCESSES_JSON}};
+  const domesticAiDomains = {{DOMESTIC_AI_DOMAINS_JSON}};
   const residentialNodeNames = {{PROXY_NAMES_ARRAY}};
   const reservedGroupNames = new Set(["美国住宅出口", "AI专属出口"]);
   const infoNodeRe = /(剩余流量|套餐到期|到期时间|过期时间|距离下次|流量重置|官网|网址|更新订阅|traffic|expire|reset|website)/i;
@@ -310,16 +311,9 @@ const main = (config) => {
     "PROCESS-NAME,CodeBuddy.exe,DIRECT",
     "PROCESS-NAME,Doubao.exe,DIRECT",
     "PROCESS-NAME,Yuanbao.exe,DIRECT",
-    "DOMAIN-SUFFIX,workbuddy.cn,DIRECT",
-    "DOMAIN-SUFFIX,codebuddy.cn,DIRECT",
-    "DOMAIN-SUFFIX,tencentcloudapi.com,DIRECT",
-    "DOMAIN-SUFFIX,deepseek.com,DIRECT",
-    "DOMAIN-SUFFIX,moonshot.cn,DIRECT",
-    "DOMAIN-SUFFIX,doubao.com,DIRECT",
-    "DOMAIN-SUFFIX,volces.com,DIRECT",
-    "DOMAIN-SUFFIX,aliyuncs.com,DIRECT",
-    "DOMAIN-SUFFIX,baidubce.com,DIRECT",
-    "DOMAIN-SUFFIX,bigmodel.cn,DIRECT",
+    ...(Array.isArray(domesticAiDomains)
+      ? domesticAiDomains.map((d) => `DOMAIN-SUFFIX,${d},DIRECT`)
+      : []),
 
     // Codex / ChatGPT / OpenAI
     `PROCESS-NAME,ChatGPT.exe,${aiTarget}`,

@@ -247,6 +247,15 @@ $aiBrowserProcessesJson = if ($aiBrowserProcesses.Count -eq 0) {
     ConvertTo-Json -InputObject $aiBrowserProcesses -Compress
 }
 
+$domesticAiDomains = @(Get-DomesticAiDomains -Config $config)
+$domesticAiDomainsJson = if ($domesticAiDomains.Count -eq 0) {
+    "[]"
+} elseif ($domesticAiDomains.Count -eq 1) {
+    "[" + (ConvertTo-JsString $domesticAiDomains[0]) + "]"
+} else {
+    ConvertTo-Json -InputObject $domesticAiDomains -Compress
+}
+
 $proxyNamesArray = "[" + ($proxyNames -join ", ") + "]"
 $proxiesBlockStr = ($proxyBlocks -join "`r`n")
 
@@ -254,6 +263,7 @@ $tpl = [System.IO.File]::ReadAllText($tplPath, [System.Text.Encoding]::UTF8)
 $tpl = $tpl.Replace("{{IP_MODE_JSON}}", (ConvertTo-JsString $effectiveMode))
 $tpl = $tpl.Replace("{{FALLBACK_JSON}}", (ConvertTo-JsString $fallback))
 $tpl = $tpl.Replace("{{AI_BROWSER_PROCESSES_JSON}}", $aiBrowserProcessesJson)
+$tpl = $tpl.Replace("{{DOMESTIC_AI_DOMAINS_JSON}}", $domesticAiDomainsJson)
 $rendered = $tpl.Replace("{{AIRPORT_GROUPS_JSON}}", $airportCandidatesJson)
 $rendered = $rendered.Replace("{{PROXY_NAMES_ARRAY}}", $proxyNamesArray)
 $rendered = $rendered.Replace("{{PROXIES_BLOCK}}", $proxiesBlockStr)
@@ -289,8 +299,9 @@ if ($hasResidential) {
     }
 }
 
-# 安全追加 Windows WinINET ProxyOverride 内网排除域名
-$extras = @(Get-PropOrDefault $proxyCfg "winInetBypassExtra" @() | Where-Object { $_ })
+# 安全追加 Windows WinINET ProxyOverride（合并自定义内网域名 + 内置国内 AI 根域名及子域名）
+$userExtras = @(Get-PropOrDefault $proxyCfg "winInetBypassExtra" @() | Where-Object { $_ })
+$extras = @(Get-WinInetBypassList -Config $config)
 if ($extras.Count -gt 0) {
     $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
     $inetProps = Get-ItemProperty -Path $regPath -ErrorAction Stop
@@ -352,10 +363,10 @@ if ($effectiveMode -eq "static") {
     Write-Host "  3. 在 FlClash「代理」页的「AI专属出口」组里，自由选择一个稳定节点（如美国/日本/单跳 VPS）"
 }
 Write-Host "  4. 仪表盘确认：出站模式「规则」、系统代理「开启」、虚拟网卡「关闭」"
-if ($extras.Count -gt 0) {
-    Write-Host "  5. 在 FlClash 设置「排除域名」中确保包含：$($extras -join ', ')"
+if ($userExtras.Count -gt 0) {
+    Write-Host "  5. 在 FlClash 设置「排除域名」中确保包含：$($userExtras -join ', ')"
 } else {
-    Write-Host "  5. 如需排除公司内网域名，可在 FlClash 设置「排除域名」中按需添加"
+    Write-Host "  5. 如需排除公司内网域名，可在 FlClash 设置「排除域名」中按需添加（内置国内 AI 域名已自动加入直连与系统绕过）"
 }
 Write-Host "  6. 仪表盘点一次「暂停 → 启动」生效"
 

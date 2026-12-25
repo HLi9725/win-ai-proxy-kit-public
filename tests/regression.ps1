@@ -589,9 +589,75 @@ Remove-Item "$tmpRoot\output\FlClash-AI.ppx" -Force -ErrorAction SilentlyContinu
 $docInit = & "$dir\05-doctor.ps1" -ConfigPath $defFile -Scope init *>&1 | Out-String
 Assert-Check ($docInit -match '环境初始化结果自动校验') 'doctor Scope=init runs cleanly under StrictMode'
 
-# (Domestic vs Overseas AI) WorkBuddy / CodeBuddy / DeepSeek / Kimi direct before node.exe & openai.com
+# (Domestic vs Overseas AI) Unified single-source-of-truth: root + wildcard, WinINET, Proxifier, FlClash, Node 24
 $exCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-Assert-Check (($exCfg.proxy.bypassDomains -contains '*.workbuddy.cn') -and ($exCfg.proxy.bypassDomains -contains '*.deepseek.com')) 'config.example.json bypasses domestic AI domains'
+$noProxyVal = Get-NoProxyString -Config $exCfg
+$winInetList = @(Get-WinInetBypassList -Config $exCfg)
+Assert-Check (($noProxyVal -match '(^|,)workbuddy\.cn(,|$)') -and ($noProxyVal -match '(^|,)\*\.workbuddy\.cn(,|$)') -and ($noProxyVal -match '(^|,)deepseek\.com(,|$)') -and ($noProxyVal -match '(^|,)\*\.deepseek\.com(,|$)')) 'NO_PROXY includes both root and wildcard domestic AI domains'
+Assert-Check (($noProxyVal -notmatch 'tencent\.com') -and ($noProxyVal -notmatch 'myqcloud\.com')) 'NO_PROXY avoids overly broad tencent.com/myqcloud.com'
+Assert-Check (($winInetList -contains 'workbuddy.cn') -and ($winInetList -contains '*.workbuddy.cn') -and ($winInetList -contains 'deepseek.com') -and ($winInetList -contains '*.deepseek.com')) 'WinINET ProxyOverride includes root and wildcard domestic AI domains'
+
+# Real offline Node.js 24 NODE_USE_ENV_PROXY=1 bypass matching test (zero external traffic)
+$envPrevUse = $env:NODE_USE_ENV_PROXY
+$envPrevHttp = $env:HTTP_PROXY
+$envPrevHttps = $env:HTTPS_PROXY
+$envPrevNo = $env:NO_PROXY
+try {
+    $env:NODE_USE_ENV_PROXY = '1'
+    $env:HTTP_PROXY = 'http://127.0.0.1:7890'
+    $env:HTTPS_PROXY = 'http://127.0.0.1:7890'
+    $env:NO_PROXY = $noProxyVal
+    $nodeProxyTest = @'
+const assert = require('assert');
+const net = require('net');
+const http = require('http');
+const seen = [];
+net.Socket.prototype.connect = function (...args) {
+  const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+  const opts = typeof first === 'object' && first !== null ? first : { port: args[0], host: args[1] };
+  seen.push({ host: opts.host || opts.hostname || '', port: opts.port });
+  process.nextTick(() => this.destroy(new Error('INTERCEPTED_OFFLINE')));
+  return this;
+};
+async function probe(url) {
+  seen.length = 0;
+  try {
+    await new Promise((resolve, reject) => {
+      const req = http.get(url, (res) => { res.resume(); resolve(); });
+      req.on('error', reject);
+    });
+  } catch (_) {}
+  return seen.some((s) => (s.host === '127.0.0.1' || s.host === 'localhost') && Number(s.port) === 7890);
+}
+(async () => {
+  assert.equal(await probe('http://workbuddy.cn/'), false, 'workbuddy.cn must bypass proxy');
+  assert.equal(await probe('http://api.workbuddy.cn/'), false, 'api.workbuddy.cn must bypass proxy');
+  assert.equal(await probe('http://deepseek.com/'), false, 'deepseek.com must bypass proxy');
+  assert.equal(await probe('http://api.deepseek.com/'), false, 'api.deepseek.com must bypass proxy');
+  assert.equal(await probe('http://api.openai.com/'), true, 'api.openai.com must use proxy');
+})();
+'@
+    $nodeProxyTest | node -
+    Assert-Check ($LASTEXITCODE -eq 0) 'Node.js 24 offline NODE_USE_ENV_PROXY bypass matches root & wildcard'
+} finally {
+    $env:NODE_USE_ENV_PROXY = $envPrevUse
+    $env:HTTP_PROXY = $envPrevHttp
+    $env:HTTPS_PROXY = $envPrevHttps
+    $env:NO_PROXY = $envPrevNo
+}
+
+# Legacy config.local.json (minimal bypassDomains, no winInetBypassExtra, no bypassDomesticAi)
+$legacyCfg = [ordered]@{
+    proxy = [ordered]@{ host='127.0.0.1'; port=7890; bypassDomains=@('localhost') }
+    flclash = [ordered]@{ ipMode='subscription' }
+}
+$legacyFile = "$tmpRoot\legacy-config.json"
+$legacyCfg | ConvertTo-Json -Depth 5 | Set-Content $legacyFile -Encoding UTF8
+$legacyObj = Get-Content $legacyFile -Raw -Encoding UTF8 | ConvertFrom-Json
+$legacyNp = Get-NoProxyString -Config $legacyObj
+$legacyWi = @(Get-WinInetBypassList -Config $legacyObj)
+Assert-Check (($legacyNp -match 'workbuddy\.cn') -and ($legacyNp -match '\*\.workbuddy\.cn') -and ($legacyWi -contains 'workbuddy.cn') -and ($legacyWi -contains '*.workbuddy.cn')) 'legacy config.local.json auto-merges domestic AI domains'
+
 & "$dir\02-flclash.ps1" -ConfigPath $defFile -NoClipboard -NonInteractive -SkipVerify
 $aiSepJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
 ($aiSepJs + "`n" + @'
@@ -612,6 +678,25 @@ for (const r of [
 Assert-Check ($LASTEXITCODE -eq 0) 'domestic AI clients and domains routed DIRECT before overseas AI rules'
 Restore-KitChanges
 
+# Opt-out: bypassDomesticAi = false
+$optOutCfg = [ordered]@{
+    proxy = [ordered]@{ host='127.0.0.1'; port=7890; bypassDomesticAi=$false; bypassDomains=@('localhost') }
+    flclash = [ordered]@{ ipMode='subscription' }
+}
+$optOutFile = "$tmpRoot\optout-domestic.json"
+$optOutCfg | ConvertTo-Json -Depth 5 | Set-Content $optOutFile -Encoding UTF8
+$optOutObj = Get-Content $optOutFile -Raw -Encoding UTF8 | ConvertFrom-Json
+Assert-Check ((Get-NoProxyString -Config $optOutObj) -eq 'localhost') 'bypassDomesticAi=false disables builtin domestic AI bypass'
+& "$dir\02-flclash.ps1" -ConfigPath $optOutFile -NoClipboard -NonInteractive -SkipVerify
+$optOutJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+($optOutJs + "`n" + @'
+const assert=require('assert');
+const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}]});
+assert(!c.rules.includes('DOMAIN-SUFFIX,workbuddy.cn,DIRECT'));
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'bypassDomesticAi=false omits domestic AI DOMAIN-SUFFIX rules'
+Restore-KitChanges
+
 # (Auto-Verify boundary fixes) Missing bypassDomains + EffectiveIpMode + AiBrowsers
 $minCfg = [ordered]@{
     proxy = [ordered]@{ host='127.0.0.1'; port=7890 }
@@ -621,6 +706,15 @@ $minFile = "$tmpRoot\minimal-nobypass.json"
 $minCfg | ConvertTo-Json -Depth 5 | Set-Content $minFile -Encoding UTF8
 $minDoc = & "$dir\05-doctor.ps1" -ConfigPath $minFile -Scope flclash -EffectiveIpMode subscription -AiBrowsers 'chrome' *>&1 | Out-String
 Assert-Check ($minDoc -match 'FlClash 覆写配置自动校验') 'doctor handles omitted bypassDomains with EffectiveIpMode and AiBrowsers under StrictMode'
+
+# (Stale proxy while FlClash closed) Doctor warns for both WinINET ProxyEnable=1 and User HTTP_PROXY=7890
+$prevFakeHttp = $fake['HTTP_PROXY']
+$fake['HTTP_PROXY'] = 'http://127.0.0.1:7890'
+function Get-ItemProperty { [pscustomobject]@{ProxyEnable=1;ProxyOverride=$fake.ProxyOverride;ProxyServer='127.0.0.1:7890'} }
+$staleLog = & "$dir\05-doctor.ps1" -ConfigPath $defFile *>&1 | Out-String
+function Get-ItemProperty { [pscustomobject]@{ProxyOverride=$fake.ProxyOverride;ProxyServer='private-marker'} }
+if ($null -eq $prevFakeHttp) { $fake.Remove('HTTP_PROXY') } else { $fake['HTTP_PROXY'] = $prevFakeHttp }
+Assert-Check (($staleLog -match 'FlClash 未运行但 Windows 系统代理仍指向') -and ($staleLog -match 'FlClash 未运行但存在指向 http://127.0.0.1:7890 的全局代理环境变量')) 'doctor warns on stale system proxy and global env while FlClash is closed'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }
