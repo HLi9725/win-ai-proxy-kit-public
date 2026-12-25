@@ -190,7 +190,7 @@ const c5=main({'proxy-groups':[{name:'AI专属出口',type:'select',proxies:['My
 const myVpn=c5['proxy-groups'].find(g=>g.name==='My VPN');
 const loopOnly=c5['proxy-groups'].find(g=>g.name==='LoopOnly');
 assert.deepEqual(myVpn.proxies, ['HK-01']);
-assert.deepEqual(loopOnly.proxies, ['My VPN']);
+assert.deepEqual(loopOnly.proxies, ['HK-01']);
 assert.equal(c5['proxy-groups'].filter(g=>g.name==='AI专属出口').length, 1);
 '@) | node -
 Assert-Check ($LASTEXITCODE -eq 0) 'subscription mode auto-detect, info filter, providers, circular-ref guard'
@@ -419,6 +419,141 @@ assert(c.rules.includes('PROCESS-NAME,chrome.exe,AI专属出口'));
 '@) | node -
 Assert-Check ($LASTEXITCODE -eq 0) 'ideographic comma AiBrowsers parsed cleanly'
 Restore-KitChanges
+
+# (BUG-01) Never select Ads / REJECT / DIRECT groups as primary proxy group
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -IpMode follow -NoClipboard -NonInteractive
+$bug01FollowJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+($bug01FollowJs + "`n" + @'
+const assert=require('assert');
+const adsSub={
+  'proxy-groups':[
+    {name:'Ads',type:'select',proxies:['REJECT']},
+    {name:'Main',type:'select',proxies:['US-01']},
+    {name:'Netflix',type:'select',proxies:['JP-01']}
+  ],
+  proxies:[{name:'US-01'},{name:'JP-01'}],
+  rules:['MATCH,Main']
+};
+const c=main(adsSub);
+assert(c.rules.includes('DOMAIN-SUFFIX,openai.com,Main'));
+assert(!c.rules.some(r=>r.endsWith(',Ads')));
+
+// Ads-only group with no MATCH and standalone node -> creates 默认代理, never picks Ads
+const adsOnly=main({
+  'proxy-groups':[{name:'Ads',type:'select',proxies:['REJECT']}],
+  proxies:[{name:'US-01'}]
+});
+assert(adsOnly['proxy-groups'].some(g=>g.name==='默认代理'));
+assert(adsOnly.rules.includes('DOMAIN-SUFFIX,openai.com,默认代理'));
+assert(!adsOnly.rules.some(r=>r.endsWith(',Ads')));
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'BUG-01 avoids Ads/REJECT groups and prefers MATCH target'
+Restore-KitChanges
+
+# (BUG-02) Stripping old AI group must not create new Proxy <-> Main cycle, and indirect cycles are broken
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -IpMode subscription -NoClipboard -NonInteractive
+$bug02Js = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+($bug02Js + "`n" + @'
+const assert=require('assert');
+const cyc1=main({
+  'proxy-groups':[
+    {name:'Proxy',type:'select',proxies:['Main']},
+    {name:'Main',type:'select',proxies:['AI专属出口']},
+    {name:'AI专属出口',type:'select',proxies:['US-01']}
+  ],
+  proxies:[{name:'US-01'}]
+});
+const mainG=cyc1['proxy-groups'].find(g=>g.name==='Main');
+assert.deepEqual(mainG.proxies, ['US-01']);
+
+// Pre-existing indirect cycle A -> B -> A must be broken cleanly
+const cyc2=main({
+  'proxy-groups':[
+    {name:'A',type:'select',proxies:['B']},
+    {name:'B',type:'select',proxies:['A']}
+  ],
+  proxies:[{name:'US-01'}]
+});
+const gA=cyc2['proxy-groups'].find(g=>g.name==='A');
+const gB=cyc2['proxy-groups'].find(g=>g.name==='B');
+assert(!(gA.proxies.includes('B') && gB.proxies.includes('A')));
+assert(gA.proxies.includes('US-01') || gB.proxies.includes('US-01'));
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'BUG-02 prevents new cycles and breaks indirect cycles'
+Restore-KitChanges
+
+# (BUG-03) Switching static -> subscription on same config object leaves zero stale nodes/rules/duplicates
+& "$dir\02-flclash.ps1" -ConfigPath $stNoMatchFile -IpMode static -NoClipboard -NonInteractive
+$bug03StaticJs = Unprotect-KitText ([IO.File]::ReadAllText("$tmpRoot\output\flclash-override.js.dpapi"))
+Restore-KitChanges
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -IpMode subscription -NoClipboard -NonInteractive
+$bug03SubJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+Restore-KitChanges
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -IpMode follow -NoClipboard -NonInteractive
+$bug03FollowJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+Restore-KitChanges
+$bug03Harness = @"
+const assert=require('assert');
+const runStatic=(cfg)=>((function(){$bug03StaticJs; return main(cfg);})());
+const runSub=(cfg)=>((function(){$bug03SubJs; return main(cfg);})());
+const runFollow=(cfg)=>((function(){$bug03FollowJs; return main(cfg);})());
+const cfg={'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01',type:'ss'}],rules:['DOMAIN-SUFFIX,youtube.com,My VPN','MATCH,My VPN']};
+runStatic(cfg);
+assert(cfg['proxy-groups'].some(g=>g.name==='美国住宅出口'));
+assert(cfg.proxies.some(p=>p['dialer-proxy']==='My VPN'));
+runSub(cfg);
+assert(!cfg['proxy-groups'].some(g=>g.name==='美国住宅出口'));
+assert(!cfg.proxies.some(p=>p['dialer-proxy']));
+assert(!cfg.rules.some(r=>r.includes('美国住宅出口')));
+assert.equal(cfg.rules.filter(r=>r.startsWith('DOMAIN-SUFFIX,openai.com,')).length, 1);
+const r1=runFollow(cfg).rules.slice();
+const r2=runFollow(cfg).rules.slice();
+assert.deepEqual(r1, r2);
+assert(!cfg['proxy-groups'].some(g=>g.name==='AI专属出口' || g.name==='美国住宅出口'));
+assert(!cfg.rules.some(r=>r.includes('AI专属出口') || r.includes('美国住宅出口')));
+"@
+$bug03Harness | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'BUG-03 static -> subscription -> follow idempotent with zero residue'
+
+# (BUG-04) Mixed valid + placeholder residential proxies: auto skips invalid, explicit static rejects
+$mixCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$mixCfg.flclash.ipMode = 'auto'
+$mixCfg.flclash.airportGroupCandidates = @('My VPN')
+$mixCfg.residentialProxies[0].name = 'ValidNode'
+$mixCfg.residentialProxies[0].server = '198.18.0.10'
+$mixCfg.residentialProxies[0].username = 'valid-user'
+$mixCfg.residentialProxies[0].password = 'valid-pass-marker'
+$mixCfg.residentialProxies[0].enabled = $true
+if ($mixCfg.residentialProxies.Count -lt 2) {
+    $mixCfg.residentialProxies += [pscustomobject]@{
+        name='BadNode'; type='socks5'; server='203.0.113.20'; port=1080
+        username='YOUR_BACKUP_PROXY_USER'; password='YOUR_BACKUP_PROXY_PASS'; udp=$true; enabled=$true
+    }
+} else {
+    $mixCfg.residentialProxies[1].name = 'BadNode'
+    $mixCfg.residentialProxies[1].server = '203.0.113.20'
+    $mixCfg.residentialProxies[1].username = 'YOUR_BACKUP_PROXY_USER'
+    $mixCfg.residentialProxies[1].password = 'YOUR_BACKUP_PROXY_PASS'
+    $mixCfg.residentialProxies[1].enabled = $true
+}
+$mixFile = "$tmpRoot\mixed-res.json"
+$mixCfg | ConvertTo-Json -Depth 10 | Set-Content $mixFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $mixFile -NoClipboard -NonInteractive
+$mixPlain = Unprotect-KitText ([IO.File]::ReadAllText("$tmpRoot\output\flclash-override.js.dpapi"))
+Assert-Check (($mixPlain -match 'ValidNode') -and ($mixPlain -notmatch 'YOUR_BACKUP_PROXY_USER')) 'BUG-04 auto uses only valid residential proxy and skips placeholder'
+Restore-KitChanges
+$mixStaticRejected = $false
+try { & "$dir\02-flclash.ps1" -ConfigPath $mixFile -IpMode static -NoClipboard -NonInteractive } catch { $mixStaticRejected = $true }
+Assert-Check $mixStaticRejected 'BUG-04 explicit static rejects mixed invalid residential proxy'
+
+# (BUG-05) Doctor warns when Windows system proxy is disabled / not pointing to FlClash port
+$docSysProxyLog = & "$dir\05-doctor.ps1" -ConfigPath $defFile *>&1 | Out-String
+Assert-Check ($docSysProxyLog -match 'Windows 系统代理未启用或未指向') 'BUG-05 doctor warns when system proxy disabled'
+
+# (BUG-06) Mutually exclusive 'chrome,none' throws conflict error
+$conflictRejected = $false
+try { & "$dir\02-flclash.ps1" -ConfigPath $defFile -AiBrowsers 'chrome,none' -DryRun -NoClipboard -NonInteractive } catch { $conflictRejected = $true }
+Assert-Check $conflictRejected 'BUG-06 mutually exclusive chrome,none rejected'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

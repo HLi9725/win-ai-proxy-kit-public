@@ -28,6 +28,12 @@ if ($inet) {
     $proxyServer = [string](Get-PropOrDefault $inet "ProxyServer" "")
     $proxyOverride = [string](Get-PropOrDefault $inet "ProxyOverride" "")
     Write-Info "系统代理状态：ProxyEnable=$proxyEnable | ProxyServer 已设置=$([bool]$proxyServer)"
+    $pointsToFlClash = ($proxyEnable -eq 1) -and ($proxyServer -match "(?::|=)$proxyPort(\D|$)")
+    if (-not $pointsToFlClash) {
+        Write-Warn "Windows 系统代理未启用或未指向 $proxyHost`:$proxyPort，依赖系统代理的浏览器流量可能不会进入 FlClash（请开启 FlClash 系统代理）"
+    } else {
+        Write-Ok "Windows 系统代理已指向 $proxyHost`:$proxyPort"
+    }
     $missingBypass = @()
     foreach ($ex in @(Get-PropOrDefault $config.proxy "winInetBypassExtra" @())) {
         if ($ex -and ($proxyOverride -notlike "*$ex*")) {
@@ -107,6 +113,52 @@ if ($aiProcs.Count -eq 0) {
         }
     } else {
         Write-Ok "未发现运行中 AI 进程直连公网！"
+    }
+}
+
+# 5b. 已配置的 AI 专用浏览器代理接管状态检查
+$flclashCfg = Get-PropOrDefault $config "flclash" $null
+$hasAiBrowsersProp = ($null -ne $flclashCfg) -and ($null -ne $flclashCfg.PSObject.Properties["aiBrowsers"])
+$cfgBrowsers = if ($hasAiBrowsersProp) { @($flclashCfg.aiBrowsers) } else { @("firefox") }
+$browserProcNames = New-Object System.Collections.Generic.List[string]
+foreach ($b in $cfgBrowsers) {
+    foreach ($tok in (([string]$b) -split '[,，、;\s]+')) {
+        $t = $tok.Trim().ToLowerInvariant()
+        switch ($t) {
+            "firefox"      { $bn = "firefox" }
+            "firefox.exe"  { $bn = "firefox" }
+            "chrome"       { $bn = "chrome" }
+            "chrome.exe"   { $bn = "chrome" }
+            "edge"         { $bn = "msedge" }
+            "msedge"       { $bn = "msedge" }
+            "msedge.exe"   { $bn = "msedge" }
+            "ie"           { $bn = "iexplore" }
+            "iexplore"     { $bn = "iexplore" }
+            "iexplore.exe" { $bn = "iexplore" }
+            default        { $bn = "" }
+        }
+        if ($bn -and -not $browserProcNames.Contains($bn)) { $browserProcNames.Add($bn) }
+    }
+}
+if ($browserProcNames.Count -gt 0) {
+    $runBrowsers = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $browserProcNames -contains $_.ProcessName })
+    if ($runBrowsers.Count -gt 0) {
+        $bPids = @($runBrowsers.Id)
+        $bConns = @(Get-NetTCPConnection -ErrorAction SilentlyContinue | Where-Object {
+            $bPids -contains $_.OwningProcess -and $_.State -eq "Established"
+        })
+        $bDirect = @($bConns | Where-Object {
+            $_.RemoteAddress -ne "127.0.0.1" -and
+            $_.RemoteAddress -ne "::1" -and
+            $_.RemoteAddress -notmatch "^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|fe80:)"
+        })
+        $bProxied = @($bConns | Where-Object { $_.RemoteAddress -eq "127.0.0.1" -and $_.RemotePort -eq $proxyPort })
+        if ($bDirect.Count -gt 0) {
+            $bNames = (($runBrowsers | Select-Object -ExpandProperty ProcessName -Unique) -join ", ")
+            Write-Warn "AI 专用浏览器 ($bNames) 存在 $($bDirect.Count) 条疑似直连公网连接，请检查 FlClash 系统代理及浏览器「使用系统代理设置」，并在该浏览器打开 https://ipinfo.io/json 或 https://ping0.cc 验证实际出口 IP。"
+        } elseif ($bProxied.Count -gt 0) {
+            Write-Ok "运行中的 AI 专用浏览器连接均经由 FlClash ($proxyPort)（$($bProxied.Count) 条）"
+        }
     }
 }
 

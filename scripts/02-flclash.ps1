@@ -32,6 +32,7 @@ function Test-ValidResidentialProxy {
 function Resolve-AiBrowserProcesses {
     param([object[]]$Items)
     $list = New-Object System.Collections.Generic.List[string]
+    $hasNone = $false
     foreach ($item in @($Items)) {
         if ($null -eq $item) { continue }
         $parts = ([string]$item) -split '[,，、;\s]+'
@@ -39,7 +40,7 @@ function Resolve-AiBrowserProcesses {
             $token = $part.Trim().ToLowerInvariant()
             if (-not $token) { continue }
             switch ($token) {
-                "none"         { return @() }
+                "none"         { $hasNone = $true; continue }
                 "firefox"      { $proc = "firefox.exe" }
                 "firefox.exe"  { $proc = "firefox.exe" }
                 "chrome"       { $proc = "chrome.exe" }
@@ -52,11 +53,15 @@ function Resolve-AiBrowserProcesses {
                 "iexplore.exe" { $proc = "iexplore.exe" }
                 default        { throw "不支持的 aiBrowsers 选项：$token（仅支持 firefox / chrome / edge / ie / none）" }
             }
-            if (-not $list.Contains($proc)) {
+            if ($token -ne "none" -and -not $list.Contains($proc)) {
                 $list.Add($proc)
             }
         }
     }
+    if ($hasNone -and $list.Count -gt 0) {
+        throw "aiBrowsers 选项冲突：不能同时选择 none（不指定）与其他浏览器（$($list -join ', ')）"
+    }
+    if ($hasNone) { return @() }
     return [string[]]$list.ToArray()
 }
 
@@ -118,13 +123,22 @@ $proxyBlocks = New-Object System.Collections.Generic.List[string]
 $proxyNames = New-Object System.Collections.Generic.List[string]
 
 if ($hasResidential) {
-    if ($enabledProxies.Count -eq 0) {
+    $proxiesToInject = @(if ($chosenMode -eq "auto") { $validEnabledProxies } else { $enabledProxies })
+    if ($chosenMode -eq "auto" -and $enabledProxies.Count -gt $validEnabledProxies.Count) {
+        $skippedNames = @(
+            $enabledProxies |
+                Where-Object { -not (Test-ValidResidentialProxy $_) } |
+                ForEach-Object { [string](Get-PropOrDefault $_ "name" "<未命名>") }
+        )
+        Write-Warn "auto 模式已跳过无效或占位静态住宅节点：$($skippedNames -join ', ')，仅使用 $($validEnabledProxies.Count) 个有效节点。"
+    }
+    if ($proxiesToInject.Count -eq 0) {
         throw "当前选择了「静态住宅 IP」模式，但 config 中没有启用的 residentialProxies 节点。请先填入节点或改用 -IpMode subscription / follow。"
     }
     if (-not $DryRun -and $usingExample) {
         throw "「静态住宅 IP」模式需要私有配置 config.local.json，请先复制 config.example.json 为 config.local.json 并填入真实账号密码。"
     }
-    foreach ($p in $enabledProxies) {
+    foreach ($p in $proxiesToInject) {
         $portRaw = Get-PropOrDefault $p "port" 0
         if ("$portRaw" -notmatch '^\d+$') {
             throw "静态住宅节点 $(Get-PropOrDefault $p 'name' '<未命名>') 端口无效：$portRaw"
@@ -159,7 +173,7 @@ if ($hasResidential) {
 "@
         $proxyBlocks.Add($block)
     }
-    Write-Info "FlClash 生成模式：静态住宅 IP（链式节点数：$($enabledProxies.Count)，策略组：美国住宅出口）"
+    Write-Info "FlClash 生成模式：静态住宅 IP（链式节点数：$($proxiesToInject.Count)，策略组：美国住宅出口）"
 } elseif ($effectiveMode -eq "follow") {
     Write-Info "FlClash 生成模式：跟随当前机场节点（不注入 SOCKS5 节点，不新建额外策略组）"
 } else {
@@ -168,37 +182,45 @@ if ($hasResidential) {
 
 $hasAiBrowsersProp = ($null -ne $flclashCfg) -and ($null -ne $flclashCfg.PSObject.Properties["aiBrowsers"])
 $configBrowsersRaw = if ($hasAiBrowsersProp) { @($flclashCfg.aiBrowsers) } else { @("firefox") }
-$selectedBrowserInputs = if ($AiBrowsers.Count -gt 0) {
-    $AiBrowsers
+$aiBrowserProcesses = @()
+if ($AiBrowsers.Count -gt 0) {
+    $aiBrowserProcesses = @(Resolve-AiBrowserProcesses -Items $AiBrowsers)
 } elseif (-not $DryRun -and -not $NonInteractive -and -not $NoClipboard -and -not [Console]::IsInputRedirected) {
-    Write-Host ""
-    Write-Host "请选择全流量走 AI 出口的专用浏览器（可多选，逗号分隔，如 1,2）：" -ForegroundColor Cyan
-    Write-Host "  [1] Firefox (firefox.exe)（默认，初始化自动防 WebRTC 泄露）"
-    Write-Host "  [2] Chrome (chrome.exe)"
-    Write-Host "  [3] Edge (msedge.exe)"
-    Write-Host "  [4] 不指定专用浏览器（所有浏览器按域名分流 + 保留机场规则）"
-    $bPick = Read-Host "请输入编号（直接回车则按配置默认）"
-    if ($bPick.Trim()) {
-        $mapped = @()
-        foreach ($tok in ($bPick -split '[,，、;\s]+')) {
-            $t = $tok.Trim()
-            if (-not $t) { continue }
-            switch ($t) {
-                "1" { $mapped += "firefox" }
-                "2" { $mapped += "chrome" }
-                "3" { $mapped += "edge" }
-                "4" { $mapped += "none" }
-                default { $mapped += $t }
+    while ($true) {
+        Write-Host ""
+        Write-Host "请选择全流量走 AI 出口的专用浏览器（可多选，逗号分隔，如 1,2）：" -ForegroundColor Cyan
+        Write-Host "  [1] Firefox (firefox.exe)（默认，初始化自动防 WebRTC 泄露）"
+        Write-Host "  [2] Chrome (chrome.exe)"
+        Write-Host "  [3] Edge (msedge.exe)"
+        Write-Host "  [4] 不指定专用浏览器（所有浏览器按域名分流 + 保留机场规则）"
+        $bPick = Read-Host "请输入编号（直接回车则按配置默认）"
+        $candidateInputs = if ($bPick.Trim()) {
+            $mapped = @()
+            foreach ($tok in ($bPick -split '[,，、;\s]+')) {
+                $t = $tok.Trim()
+                if (-not $t) { continue }
+                switch ($t) {
+                    "1" { $mapped += "firefox" }
+                    "2" { $mapped += "chrome" }
+                    "3" { $mapped += "edge" }
+                    "4" { $mapped += "none" }
+                    default { $mapped += $t }
+                }
             }
+            $mapped
+        } else {
+            $configBrowsersRaw
         }
-        $mapped
-    } else {
-        $configBrowsersRaw
+        try {
+            $aiBrowserProcesses = @(Resolve-AiBrowserProcesses -Items $candidateInputs)
+            break
+        } catch {
+            Write-Warn "$($_.Exception.Message)，请重新输入。"
+        }
     }
 } else {
-    $configBrowsersRaw
+    $aiBrowserProcesses = @(Resolve-AiBrowserProcesses -Items $configBrowsersRaw)
 }
-$aiBrowserProcesses = @(Resolve-AiBrowserProcesses -Items $selectedBrowserInputs)
 if ($aiBrowserProcesses.Count -gt 0) {
     Write-Info "AI 专用浏览器（全流量走 AI 出口）：$($aiBrowserProcesses -join ', ')"
     if (($aiBrowserProcesses -contains "chrome.exe") -or ($aiBrowserProcesses -contains "msedge.exe")) {

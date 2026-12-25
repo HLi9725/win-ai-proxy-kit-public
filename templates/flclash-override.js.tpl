@@ -5,32 +5,81 @@ const main = (config) => {
   const fallback = {{FALLBACK_JSON}};
   const aiBrowserProcesses = {{AI_BROWSER_PROCESSES_JSON}};
   const residentialNodeNames = {{PROXY_NAMES_ARRAY}};
-  const removeNames = new Set(["美国原生住宅IP", ...residentialNodeNames]);
   const reservedGroupNames = new Set(["美国住宅出口", "AI专属出口"]);
   const infoNodeRe = /(剩余流量|套餐到期|到期时间|过期时间|距离下次|流量重置|官网|网址|更新订阅|traffic|expire|reset|website)/i;
+  const nonProxyNameRe = /(^|[\s_\-|])(ad|ads|adblock|reject|direct|block|ban|hijacking|广告|拦截|去广告|直连|国内|全球直连|苹果服务|微软服务)/i;
+  const builtinNonProxy = new Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS"]);
+  const staleTargetRe = /,\s*(美国住宅出口|AI专属出口)\s*(?:,\s*no-resolve\s*)?$/i;
+
+  const isOnlyBuiltinNonProxy = (g) => {
+    if (!g) return true;
+    const hasUse = Array.isArray(g.use) && g.use.length > 0;
+    if (!hasUse && Array.isArray(g.proxies) && g.proxies.length > 0) {
+      return g.proxies.every(
+        (p) =>
+          typeof p === "string" &&
+          builtinNonProxy.has(p.trim().toUpperCase()),
+      );
+    }
+    return false;
+  };
+  const isNonProxyGroup = (g) => {
+    if (!g) return true;
+    if (nonProxyNameRe.test(g.name)) return true;
+    return isOnlyBuiltinNonProxy(g);
+  };
 
   const providerNames =
     config["proxy-providers"] && typeof config["proxy-providers"] === "object"
       ? Object.keys(config["proxy-providers"]).filter(Boolean)
       : [];
 
+  const rawGroups = Array.isArray(config["proxy-groups"])
+    ? config["proxy-groups"]
+    : [];
   const rawProxies = Array.isArray(config.proxies) ? config.proxies : [];
+
+  // 识别此前注入的静态住宅链式节点（切换模式或重复覆写时一并清理）
+  const oldResGroup = rawGroups.find((g) => g && g.name === "美国住宅出口");
+  const oldResRefs = new Set(
+    oldResGroup && Array.isArray(oldResGroup.proxies)
+      ? oldResGroup.proxies
+      : [],
+  );
+  const removeNames = new Set(["美国原生住宅IP", ...residentialNodeNames]);
+  for (const item of rawProxies) {
+    if (
+      item &&
+      typeof item.name === "string" &&
+      oldResRefs.has(item.name) &&
+      item["dialer-proxy"]
+    ) {
+      removeNames.add(item.name);
+    }
+  }
+
+  // 无论何种模式都先清理残留的旧住宅链式节点，保证幂等与模式切换无残留
+  const baseProxies = rawProxies.filter(
+    (item) => item && !removeNames.has(item.name),
+  );
+  if (Array.isArray(config.proxies)) {
+    config.proxies = baseProxies;
+  }
+
   const allNodeNames = Array.from(
     new Set(
-      rawProxies
+      baseProxies
         .map((item) =>
           item && typeof item.name === "string" ? item.name.trim() : "",
         )
-        .filter((name) => name && !removeNames.has(name)),
+        .filter(Boolean),
     ),
   );
   const filteredNodes = allNodeNames.filter((name) => !infoNodeRe.test(name));
   const realNodes = filteredNodes.length > 0 ? filteredNodes : allNodeNames;
 
-  // 移除旧的「美国住宅出口 / AI专属出口」，并清理其他策略组中可能存在的循环引用
-  const existingGroups = (
-    Array.isArray(config["proxy-groups"]) ? config["proxy-groups"] : []
-  )
+  // 移除旧的「美国住宅出口 / AI专属出口」，并清理其他策略组中对它们的引用
+  const existingGroups = rawGroups
     .filter(
       (g) =>
         g &&
@@ -48,15 +97,66 @@ const main = (config) => {
       return { ...g };
     });
 
-  const existingGroupNames = new Set(existingGroups.map((g) => g.name));
-  const candidateMatch = airportCandidates.find(
-    (name) => !reservedGroupNames.has(name) && existingGroupNames.has(name),
+  const repairEmptyGroup = (g) => {
+    if (realNodes.length > 0) {
+      g.proxies = realNodes.slice();
+    } else if (providerNames.length > 0) {
+      delete g.proxies;
+      g.use = providerNames.slice();
+    } else {
+      g.proxies = ["DIRECT"];
+    }
+  };
+
+  // 先修复因移除旧 AI/住宅策略组而变空的策略组（直接使用真实节点，避免引入新循环）
+  for (const g of existingGroups) {
+    const hasUse = Array.isArray(g.use) && g.use.length > 0;
+    if (Array.isArray(g.proxies) && g.proxies.length === 0 && !hasUse) {
+      repairEmptyGroup(g);
+    }
+  }
+
+  const original = Array.isArray(config.rules) ? config.rules : [];
+  // 清理此前覆写遗留的规则（指向旧 AI/住宅策略组）
+  const cleanOriginal = original.filter(
+    (rule) => typeof rule === "string" && !staleTargetRe.test(rule),
   );
-  const firstSelect = existingGroups.find((g) => g.type === "select");
+
+  // 从原订阅最后的 MATCH / FINAL 规则中识别实际主出口策略组
+  let matchTarget = "";
+  for (let i = cleanOriginal.length - 1; i >= 0; i--) {
+    const m = cleanOriginal[i].match(
+      /^\s*(?:MATCH|FINAL)\s*,\s*([^,]+?)\s*(?:,.*)?$/i,
+    );
+    if (m && m[1]) {
+      matchTarget = m[1].trim();
+      break;
+    }
+  }
+
+  const groupByName = new Map(existingGroups.map((g) => [g.name, g]));
+  const candidateMatch = airportCandidates.find(
+    (name) =>
+      !reservedGroupNames.has(name) &&
+      groupByName.has(name) &&
+      !isOnlyBuiltinNonProxy(groupByName.get(name)),
+  );
+  const matchGroup =
+    matchTarget &&
+    groupByName.has(matchTarget) &&
+    !isNonProxyGroup(groupByName.get(matchTarget))
+      ? matchTarget
+      : "";
+  const firstSelect = existingGroups.find(
+    (g) => g.type === "select" && !isNonProxyGroup(g),
+  );
+  const firstAny = existingGroups.find((g) => !isNonProxyGroup(g));
+
   let proxy =
     candidateMatch ||
+    matchGroup ||
     (firstSelect && firstSelect.name) ||
-    (existingGroups[0] && existingGroups[0].name) ||
+    (firstAny && firstAny.name) ||
     "";
 
   if (!proxy) {
@@ -65,9 +165,10 @@ const main = (config) => {
         name: "默认代理",
         type: "select",
       };
-      if (realNodes.length > 0) defaultGroup.proxies = realNodes;
-      if (providerNames.length > 0) defaultGroup.use = providerNames;
+      if (realNodes.length > 0) defaultGroup.proxies = realNodes.slice();
+      if (providerNames.length > 0) defaultGroup.use = providerNames.slice();
       existingGroups.unshift(defaultGroup);
+      groupByName.set("默认代理", defaultGroup);
       proxy = "默认代理";
     } else {
       throw new Error(
@@ -76,35 +177,80 @@ const main = (config) => {
     }
   }
 
-  // 若移除循环引用后某个策略组 proxies 变空且无 use，补回安全兜底防止内核报错
-  for (const g of existingGroups) {
-    const hasUse = Array.isArray(g.use) && g.use.length > 0;
-    if (Array.isArray(g.proxies) && g.proxies.length === 0 && !hasUse) {
-      g.proxies =
-        g.name === proxy
-          ? realNodes.length > 0
-            ? realNodes
-            : ["DIRECT"]
-          : [proxy];
+  // DFS 检测并修复策略组间的直接与间接循环引用
+  const breakCycles = () => {
+    const state = new Map(); // 0=unvisited, 1=visiting, 2=visited
+    const dfs = (name) => {
+      state.set(name, 1);
+      const g = groupByName.get(name);
+      if (g && Array.isArray(g.proxies)) {
+        const nextProxies = [];
+        let removed = false;
+        for (const target of g.proxies) {
+          if (groupByName.has(target)) {
+            const st = state.get(target) || 0;
+            if (st === 1) {
+              removed = true;
+              continue;
+            }
+            if (st === 0) dfs(target);
+          }
+          nextProxies.push(target);
+        }
+        if (removed) {
+          g.proxies = nextProxies;
+          const hasUse = Array.isArray(g.use) && g.use.length > 0;
+          if (g.proxies.length === 0 && !hasUse) {
+            repairEmptyGroup(g);
+          }
+        }
+      }
+      state.set(name, 2);
+    };
+    for (const g of existingGroups) {
+      if ((state.get(g.name) || 0) === 0) dfs(g.name);
     }
-  }
+  };
+  breakCycles();
 
-  const original = Array.isArray(config.rules) ? config.rules : [];
+  const verifyNoCycles = () => {
+    const state = new Map();
+    const dfs = (name) => {
+      state.set(name, 1);
+      const g = groupByName.get(name);
+      if (g && Array.isArray(g.proxies)) {
+        for (const target of g.proxies) {
+          if (!groupByName.has(target)) continue;
+          const st = state.get(target) || 0;
+          if (st === 1) {
+            throw new Error(
+              `策略组存在无法自动修复的循环引用：${name} -> ${target}`,
+            );
+          }
+          if (st === 0) dfs(target);
+        }
+      }
+      state.set(name, 2);
+    };
+    for (const g of existingGroups) {
+      if ((state.get(g.name) || 0) === 0) dfs(g.name);
+    }
+  };
+  verifyNoCycles();
+
   // Preserve subscription order. Only explicit subscription mode keeps its catch-all.
   const catchAll = /^\s*(MATCH|FINAL)\s*,/i;
   const inherited =
     fallback === "direct"
       ? []
       : fallback === "subscription"
-        ? original
-        : original.filter((rule) => !catchAll.test(rule));
+        ? cleanOriginal
+        : cleanOriginal.filter((rule) => !catchAll.test(rule));
 
   let aiTarget = proxy;
   if (ipMode === "static") {
     // 1. 静态住宅 IP 模式：注入美国原生静态住宅 IP 链式节点（以当前订阅 proxy 组为第一跳中转）
-    config.proxies = rawProxies.filter(
-      (item) => item && !removeNames.has(item.name),
-    );
+    config.proxies = baseProxies.slice();
     config.proxies.push(
 {{PROXIES_BLOCK}}
     );
@@ -131,7 +277,7 @@ const main = (config) => {
       proxies: selectProxies,
     };
     if (providerNames.length > 0) {
-      aiGroup.use = providerNames;
+      aiGroup.use = providerNames.slice();
     }
     aiTarget = "AI专属出口";
     existingGroups.unshift(aiGroup);
@@ -151,7 +297,7 @@ const main = (config) => {
   config["find-process-mode"] = "strict";
   config.profile = { ...(config.profile || {}), "store-selected": true };
 
-  config.rules = [
+  const generatedRules = [
     "DOMAIN,localhost,DIRECT",
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR6,::1/128,DIRECT,no-resolve",
@@ -257,6 +403,9 @@ const main = (config) => {
     ...inherited,
     ...(inherited.some((rule) => catchAll.test(rule)) ? [] : [lastRule]),
   ];
+
+  // 去重并保持首次出现顺序，确保重复执行幂等
+  config.rules = Array.from(new Set(generatedRules));
 
   return config;
 };
