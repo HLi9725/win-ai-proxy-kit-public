@@ -5,6 +5,8 @@
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
+$kitMutex = Enter-KitLock
+try {
 $root = Get-KitRoot
 $config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample
 
@@ -18,9 +20,8 @@ if ($DryRun) {
     return
 }
 
-# 互斥清理：避免与模式 2（全局环境变量）叠加冲突
-Restore-ProxyEnv
-
+Undo-KitBatch
+$plan = [Collections.Generic.List[object]]::new()
 New-Item -ItemType Directory -Path $launcherDir -Force | Out-Null
 
 function New-VbsLauncherShortcut {
@@ -47,17 +48,20 @@ env("NO_PROXY") = "$noProxy"
 env("NODE_USE_ENV_PROXY") = "1"
 sh.Run """" & sh.ExpandEnvironmentStrings("$TargetExeExpression") & """$argPart", 1, False
 "@
-    Invoke-KitChange File $vbsPath { [System.IO.File]::WriteAllText($vbsPath, $vbsContent, [System.Text.Encoding]::Default) }
+    $plan.Add((New-KitTextItem $vbsPath $vbsContent ([Text.Encoding]::Default)))
 
     $wsh = New-Object -ComObject WScript.Shell
-    $sc = $wsh.CreateShortcut($lnkPath)
+    $stagedLink = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName() + '.lnk')
+    $sc = $wsh.CreateShortcut($stagedLink)
     $sc.TargetPath = "$env:SystemRoot\System32\wscript.exe"
     $sc.Arguments = "`"$vbsPath`""
     $sc.WorkingDirectory = if ($WorkingDir) { $WorkingDir } else { $launcherDir }
     if ($IconSource) { $sc.IconLocation = $IconSource }
     $sc.Description = "Launch $AppName via FlClash $proxyUrl"
-    Invoke-KitChange File $lnkPath { $sc.Save() }
-    Write-Ok "已创建 $AppName 启动器：$lnkPath"
+    try {
+        $sc.Save()
+        $plan.Add((New-KitItem File $lnkPath (Get-ManagedValue File $stagedLink)))
+    } finally { [IO.File]::Delete($stagedLink) }
 }
 
 # 1. Grok Bot
@@ -95,35 +99,21 @@ if (Test-Path $claudeAlias) {
     $pkg = Get-AppxPackage -Name "*Claude*" -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1
     if ($pkg) {
         $exePath = Join-Path $pkg.InstallLocation "app\Claude.exe"
+        $iconBytes = $null
         try {
-            Invoke-KitChange File $icoPath {
-                Add-Type -AssemblyName System.Drawing
-                $ico = $null
-                $fs = $null
-                try {
-                    $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($exePath)
-                    if ($ico) {
-                        $fs = [IO.File]::Create($icoPath)
-                        $ico.Save($fs)
-                    }
-                } catch {
-                    if ((Test-Path $icoPath) -and ((Get-Item $icoPath).Length -eq 0)) {
-                        Remove-Item $icoPath -Force -ErrorAction SilentlyContinue
-                    }
-                } finally {
-                    if ($null -ne $fs) { $fs.Dispose() }
-                    if ($null -ne $ico) { $ico.Dispose() }
-                }
-                if (-not (Test-Path $icoPath) -or ((Get-Item $icoPath).Length -eq 0)) {
-                    $fallbackIco = Join-Path $pkg.InstallLocation "app\resources\Tray-Win32.ico"
-                    if (Test-Path $fallbackIco) { Copy-Item $fallbackIco $icoPath -Force }
-                }
+            Add-Type -AssemblyName System.Drawing
+            $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($exePath)
+            if ($ico) {
+                $stream = [IO.MemoryStream]::new()
+                try { $ico.Save($stream); $iconBytes = $stream.ToArray() }
+                finally { $stream.Dispose(); $ico.Dispose() }
             }
-        } catch {
-            Write-Warn "提取 Claude 图标失败，将使用默认图标：$($_.Exception.Message)"
-        }
+        } catch { Write-Warn "读取 Claude 图标失败，将尝试备用图标。" }
+        $fallbackIco = Join-Path $pkg.InstallLocation 'app\resources\Tray-Win32.ico'
+        if (-not $iconBytes -and [IO.File]::Exists($fallbackIco)) { $iconBytes = [IO.File]::ReadAllBytes($fallbackIco) }
+        if ($iconBytes) { $plan.Add((New-KitItem File $icoPath ([Convert]::ToBase64String($iconBytes)))) }
     }
-    $iconSpec = if ((Test-Path $icoPath) -and ((Get-Item $icoPath).Length -gt 0)) { "$icoPath,0" } else { "" }
+    $iconSpec = if ($pkg -and $iconBytes) { "$icoPath,0" } else { "" }
     New-VbsLauncherShortcut -AppName "Claude Desktop" `
         -VbsName "launch-claude-proxy.vbs" `
         -ShortcutName "Claude (代理启动).lnk" `
@@ -154,8 +144,7 @@ start "" "%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe" --proxy-server=$p
 
 endlocal
 "@
-    Invoke-KitChange File $agCmdPath { [System.IO.File]::WriteAllText($agCmdPath, $agCmd, [System.Text.Encoding]::ASCII) }
-    Write-Ok "已创建 Antigravity 启动脚本：$agCmdPath"
+    $plan.Add((New-KitTextItem $agCmdPath $agCmd ([Text.Encoding]::ASCII)))
 } else {
     Write-Info "未检测到 Antigravity，跳过。"
 }
@@ -188,13 +177,12 @@ if (Test-Path $settingsPath) {
         }
     }
     $ht["env"] = $envObj
-    Invoke-KitChange File $settingsPath { Write-Utf8NoBom -Path $settingsPath -Content ($ht | ConvertTo-Json -Depth 100) }
+    $plan.Add((New-KitTextItem $settingsPath ($ht | ConvertTo-Json -Depth 100)))
 } elseif (Test-Path $tplSettings) {
     $rawTpl = [System.IO.File]::ReadAllText($tplSettings, [System.Text.Encoding]::UTF8)
     $rawTpl = $rawTpl.Replace("{{PROXY_URL}}", $proxyUrl).Replace("{{NO_PROXY}}", $noProxy)
-    Invoke-KitChange File $settingsPath { Write-Utf8NoBom -Path $settingsPath -Content $rawTpl }
+    $plan.Add((New-KitTextItem $settingsPath $rawTpl))
 }
-Write-Ok "已更新 Claude Code 配置文件：$settingsPath"
 
 # 更新 PowerShell Profile 中的 claude 作用域函数（带标记，幂等替换）
 $profilePath = $PROFILE
@@ -246,20 +234,11 @@ if ($existingProfile -match $pattern) {
     $newProfile = if ($existingProfile) { $existingProfile.TrimEnd() + "`r`n`r`n" + $block + "`r`n" } else { $block + "`r`n" }
 }
 if ($newProfile -ne $existingProfile) {
-    Invoke-KitChange File $profilePath { Write-Utf8Bom -Path $profilePath -Content $newProfile }
-    Write-Ok "已更新 PowerShell Profile 作用域函数：$profilePath"
+    $plan.Add((New-KitTextItem $profilePath $newProfile ([Text.Encoding]::UTF8)))
 }
 
 $claudeCmdPath = Join-Path $launcherDir "claude-proxy.cmd"
-$cmdEnv = @"
-@echo off
-setlocal
-set "HTTP_PROXY=$proxyUrl"
-set "HTTPS_PROXY=$proxyUrl"
-set "ALL_PROXY=$proxyUrl"
-set "NO_PROXY=$noProxy"
-set "NODE_USE_ENV_PROXY=1"
-"@
+$cmdEnv = Get-CliEnvironment $proxyUrl $noProxy
 $claudeCmd = $cmdEnv + "`r`n" + @"
 where.exe `$PATH:claude.exe >nul 2>&1
 if not errorlevel 1 goto :run_path_exe
@@ -286,36 +265,24 @@ exit /b %ERRORLEVEL%
 call "%APPDATA%\npm\claude.cmd" %*
 exit /b %ERRORLEVEL%
 "@
-Invoke-KitChange File $claudeCmdPath { [System.IO.File]::WriteAllText($claudeCmdPath, $claudeCmd, [System.Text.Encoding]::ASCII) }
-Write-Ok "已生成 CMD 辅助脚本：$claudeCmdPath"
+$plan.Add((New-KitTextItem $claudeCmdPath $claudeCmd ([Text.Encoding]::ASCII)))
 
 # Codex 和 Claude 复用 setlocal 前缀，代理变量仅传给各自的子进程。
 $codexPath = Join-Path $launcherDir 'codex-proxy.cmd'
-$codexCmd = $cmdEnv + "`r`n" + @'
-where.exe $PATH:codex.exe >nul 2>&1
-if not errorlevel 1 goto :exe
-where.exe $PATH:codex.cmd >nul 2>&1
-if not errorlevel 1 goto :cmd
-if exist "%APPDATA%\npm\codex.cmd" goto :npm_cmd
-echo Codex CLI not found 1>&2
-exit /b 1
-:exe
-codex.exe %*
-exit /b %ERRORLEVEL%
-:cmd
-call codex.cmd %*
-exit /b %ERRORLEVEL%
-:npm_cmd
-call "%APPDATA%\npm\codex.cmd" %*
-exit /b %ERRORLEVEL%
-'@
-Invoke-KitChange File $codexPath { [IO.File]::WriteAllText($codexPath, $codexCmd, [Text.Encoding]::ASCII) }
+$codexCmd = Get-CodexCommand $proxyUrl $noProxy
+$plan.Add((New-KitTextItem $codexPath $codexCmd ([Text.Encoding]::ASCII)))
+Invoke-KitBatch $plan.ToArray()
+Restore-ProxyEnv
+Write-Ok "已写入启动器和 Claude 配置。"
 Write-Info "Codex CLI 专用启动器：$codexPath"
 Write-Info "请关闭 FlClash 的系统代理与 TUN，停用旧的全局接管规则。升级后退出并重新打开 WorkBuddy 和终端。"
-Write-Ok "模式 1 启动器已生成。"
 
 if (-not $SkipVerify) {
     $docParams = @{ Scope = "launchers" }
     if ($ConfigPath) { $docParams["ConfigPath"] = $ConfigPath }
     & (Join-Path $PSScriptRoot "05-doctor.ps1") @docParams
+}
+} finally {
+    $kitMutex.ReleaseMutex()
+    $kitMutex.Dispose()
 }

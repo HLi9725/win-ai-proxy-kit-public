@@ -6,6 +6,8 @@
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
+$kitMutex = Enter-KitLock
+try {
 $root = Get-KitRoot
 $config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample
 
@@ -30,7 +32,8 @@ $rendered = $rendered.Replace("{{BYPASS_HOSTS}}", $escBypass)
 $outDir = Join-Path $root "output"
 $outPath = Join-Path $outDir "FlClash-AI.ppx"
 if ($DryRun) { Write-Info "[DryRun] XML 校验通过，未写入文件"; return }
-Invoke-KitChange File $outPath { Write-Utf8NoBom -Path $outPath -Content $rendered }
+Undo-KitBatch
+Invoke-KitBatch @((New-KitTextItem $outPath $rendered))
 Write-Ok "已生成并校验 Proxifier 规则文件：$outPath"
 
 if ($RenderOnly) { return }
@@ -62,4 +65,8 @@ if (-not $SkipVerify) {
     $docParams = @{ Scope = "proxifier" }
     if ($ConfigPath) { $docParams["ConfigPath"] = $ConfigPath }
     & (Join-Path $PSScriptRoot "05-doctor.ps1") @docParams
+}
+} finally {
+    $kitMutex.ReleaseMutex()
+    $kitMutex.Dispose()
 }

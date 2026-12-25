@@ -4,6 +4,8 @@
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
+$kitMutex = Enter-KitLock
+try {
 $root = Get-KitRoot
 $config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample
 
@@ -180,3 +182,7 @@ if ($config.apps.claudeCode) {
 }
 
 Write-Ok "软件检测与安装流程结束。"
+} finally {
+    $kitMutex.ReleaseMutex()
+    $kitMutex.Dispose()
+}

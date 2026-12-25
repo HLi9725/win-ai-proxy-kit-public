@@ -4,6 +4,8 @@
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
+$kitMutex = Enter-KitLock
+try {
 
 function Invoke-RollbackAll {
     if ((Read-Host "按快照恢复本工具修改的文件、用户变量及 ProxyOverride？(y/N)") -ne 'y') { return }
@@ -62,4 +64,8 @@ while ($true) {
     } catch {
         Write-Err $_.Exception.Message
     }
+}
+} finally {
+    $kitMutex.ReleaseMutex()
+    $kitMutex.Dispose()
 }

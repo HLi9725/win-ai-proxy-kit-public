@@ -4,6 +4,8 @@
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
+$kitMutex = Enter-KitLock
+try {
 
 $profilesRoot = Join-Path $env:APPDATA "Mozilla\Firefox\Profiles"
 if (-not (Test-Path $profilesRoot)) {
@@ -18,6 +20,8 @@ if ($profiles.Count -eq 0) {
 }
 
 $prefLine = 'user_pref("media.peerconnection.enabled", false);'
+if (-not $DryRun) { Undo-KitBatch }
+$plan = @()
 foreach ($dir in $profiles) {
     $userJs = Join-Path $dir.FullName "user.js"
     $existing = if (Test-Path $userJs) {
@@ -36,12 +40,19 @@ foreach ($dir in $profiles) {
 
     $updated = $existing + "`r`n" + $prefLine + "`r`n"
     if ((Get-WebRtcState $updated) -ne 'false') { throw "无法确认 Firefox 配置：$userJs" }
-    Invoke-KitChange File $userJs { Write-Utf8NoBom -Path $userJs -Content $updated }
-    Write-Ok "已写入防 WebRTC 泄露配置：$userJs"
+    $plan += New-KitTextItem $userJs $updated
+}
+if ($plan.Count) {
+    Invoke-KitBatch $plan
+    Write-Ok "已更新 Firefox 配置 $($plan.Count) 项"
 }
 
 Write-Info "提示：请重启 Firefox 后访问 https://browserleaks.com/webrtc 验证显示 No Leak。"
 
 if (-not $DryRun -and -not $SkipVerify) {
     & (Join-Path $PSScriptRoot "05-doctor.ps1") -Scope firefox
+}
+} finally {
+    $kitMutex.ReleaseMutex()
+    $kitMutex.Dispose()
 }

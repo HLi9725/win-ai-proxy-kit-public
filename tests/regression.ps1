@@ -26,10 +26,14 @@ $state = [IO.File]::ReadAllText("$dir\state.ps1")
 $state = $state -replace "(?s)        User \{ return .*?        default", '        User { return $fake[$Target] }
         Registry { return $fake[$Target] }
         default'
-$state = $state -replace '(?s)        User \{ \[Environment\].*?\r?\n    \}', '        User { $fake[$Target]=$Value }
+$state = $state -replace '(?s)        User \{ \[Environment\].*?\r?\n    \}', '        User {
+            if ($fake["failOnce"] -eq $Target) { $fake.Remove("failOnce"); throw "simulated write failure" }
+            $fake[$Target]=$Value
+        }
         Registry { $fake[$Target]=$Value }
     }'
 Assert-Check ($state -notmatch 'EnvironmentVariable|ItemProperty|Get-Item ') 'Windows adapters isolated'
+$state = $state.Replace('[Environment]::GetFolderPath("Desktop")','$env:LOCALAPPDATA')
 Set-Content "$dir\state.ps1" $state -Encoding UTF8
 $launch = [IO.File]::ReadAllText("$dir\03-mode-launchers.ps1").Replace('[Environment]::GetFolderPath("Desktop")','$env:LOCALAPPDATA')
 Set-Content "$dir\03-mode-launchers.ps1" $launch -Encoding UTF8
@@ -54,6 +58,7 @@ $cfg | ConvertTo-Json -Depth 10 | Set-Content $configFile -Encoding UTF8
 & "$dir\02-flclash.ps1" -DryRun
 & "$dir\03-mode-proxifier.ps1" -DryRun
 Assert-Check (!(Test-Path "$tmpRoot\output")) 'dry run no output'
+. "$PSScriptRoot\recovery.ps1"
 # First simulate a clean machine upgrading from global mode. All Windows adapters
 # are fake, and the Node probe intercepts socket creation before DNS or TCP.
 $fake.Remove('HTTP_PROXY')

@@ -6,11 +6,16 @@
     [ValidateSet("", "auto", "follow", "subscription", "static")][string]$IpMode = "",
     [string[]]$AiBrowsers = @(),
     [switch]$NonInteractive,
+    [switch]$VerifyExisting,
+    [hashtable]$VerificationStatus,
     [switch]$SkipVerify
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
+$kitMutex = Enter-KitLock
+try {
 $root = Get-KitRoot
+if ($VerifyExisting) { $DryRun = $true; $NonInteractive = $true; $NoClipboard = $true }
 
 function Test-ValidResidentialProxy {
     param($ProxyItem)
@@ -279,27 +284,55 @@ $rendered = $tpl.Replace("{{AIRPORT_GROUPS_JSON}}", $airportCandidatesJson)
 $rendered = $rendered.Replace("{{PROXY_NAMES_ARRAY}}", $proxyNamesArray)
 $rendered = $rendered.Replace("{{PROXIES_BLOCK}}", $proxiesBlockStr)
 
-# 通过标准输入校验，避免在命令行或错误日志中输出凭据。
-if (Get-Command node -ErrorAction SilentlyContinue) {
-    $OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $rendered | & node --check - 2>$null
-    if ($LASTEXITCODE -ne 0) { throw "JS 语法校验失败" }
-} else { Write-Warn "未安装 Node，未进行语法校验" }
-if ($DryRun) { Write-Info "[DryRun] 已渲染（mode=$effectiveMode），未写入文件或剪贴板"; return }
+# PAC 仅供浏览器单独配置，不注册为系统代理。
+$pacPath = Join-Path $root 'output\ai-only.pac'
+$pac = [IO.File]::ReadAllText((Join-Path $root 'templates\ai-only.pac.tpl'))
+$endpoint = (Get-ProxyUrl $config).Substring(7)
+$pac = $pac.Replace('{{AI_DOMAINS}}', $domainsJson).Replace('{{ENDPOINT}}', $endpoint)
 
+$outPath = Join-Path $root "output\flclash-override.js"
+if ($hasResidential) { $outPath += '.dpapi' }
+if ($VerifyExisting) {
+    if (-not [IO.File]::Exists($outPath)) { throw "未检测到生成的覆写脚本，当前模式 $effectiveMode 的覆写文件缺失" }
+    if (-not [IO.File]::Exists($pacPath)) { throw 'PAC 缺失' }
+    $actual = [IO.File]::ReadAllText($outPath)
+    if ($hasResidential) {
+        try { $actual = Unprotect-KitText $actual }
+        catch { throw '静态模式覆写文件无法解密' }
+    }
+    if (-not [string]::Equals($actual, $rendered, [StringComparison]::Ordinal)) { throw '覆写内容与当前配置或模板不符' }
+    if (-not [string]::Equals([IO.File]::ReadAllText($pacPath), $pac, [StringComparison]::Ordinal)) { throw 'PAC 内容与当前配置或模板不符' }
+}
+# 校验与目标文件相同的文本，避免将含有凭据的源码打印到终端。
+$nodeAvailable = [bool](Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue)
+if ($nodeAvailable) {
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    foreach ($source in @($rendered, $pac)) {
+        $source | & node.exe --check - 2>$null
+        if ($LASTEXITCODE -ne 0) { throw 'JS 或 PAC 语法校验失败' }
+    }
+} elseif ($null -eq $VerificationStatus) {
+    Write-Warn '未安装 Node.js，已跳过 JS 和 PAC 语法校验。'
+}
+if ($VerifyExisting -and $null -ne $VerificationStatus) {
+    $VerificationStatus.SyntaxChecked = $nodeAvailable
+}
+if ($DryRun) { return }
+
+Undo-KitBatch
+$content = if ($hasResidential) { Protect-KitText $rendered } else { $rendered }
+$plan = @(
+    New-KitTextItem $outPath $content
+    New-KitTextItem $pacPath $pac
+)
+Invoke-KitBatch $plan
+Write-Ok "已保存覆写文件和浏览器 PAC：$outPath，$pacPath"
 if ($hasResidential) {
-    $outPath = Join-Path $root "output\flclash-override.js.dpapi"
-    $cipher = Protect-KitText $rendered
-    Invoke-KitChange File $outPath { Write-Utf8NoBom -Path $outPath -Content $cipher }
-    Write-Ok "已保存当前用户加密副本：$outPath"
     if (-not $NoClipboard -and -not $NonInteractive -and -not [Console]::IsInputRedirected -and (Read-Host "脚本含密码，剪贴板历史和同步可能保留内容。确认复制？(y/N)") -eq "y") {
         Set-Clipboard -Value $rendered -ErrorAction Stop
         Write-Warn "粘贴后请清理剪贴板及历史记录。"
     }
 } else {
-    $outPath = Join-Path $root "output\flclash-override.js"
-    Invoke-KitChange File $outPath { Write-Utf8NoBom -Path $outPath -Content $rendered }
-    Write-Ok "已保存无凭据覆写脚本：$outPath"
     if (-not $NoClipboard) {
         try {
             Set-Clipboard -Value $rendered -ErrorAction Stop
@@ -309,14 +342,6 @@ if ($hasResidential) {
         }
     }
 }
-
-# PAC 仅供浏览器单独配置，不注册为系统代理。
-$pacPath = Join-Path $root 'output\ai-only.pac'
-$pac = [IO.File]::ReadAllText((Join-Path $root 'templates\ai-only.pac.tpl'))
-$endpoint = (Get-ProxyUrl $config).Substring(7)
-$pac = $pac.Replace('{{AI_DOMAINS}}', $domainsJson).Replace('{{ENDPOINT}}', $endpoint)
-Invoke-KitChange File $pacPath { Write-Utf8NoBom -Path $pacPath -Content $pac }
-Write-Info "可选浏览器 PAC（未修改系统代理）：$pacPath"
 
 # 可选：通过 flclash:// 协议导入订阅
 $subs = @(Get-PropOrDefault $flclashCfg "subscriptionUrls" @() | Where-Object { $_ })
@@ -361,10 +386,14 @@ if (-not $SkipVerify) {
     if ($runVerify) {
         $docParams = @{
             Scope           = "flclash"
-            EffectiveIpMode = $effectiveMode
+            EffectiveIpMode = $chosenMode
             AiBrowsers      = if ($aiBrowserProcesses.Count -gt 0) { $aiBrowserProcesses } else { @("none") }
         }
         if ($ConfigPath) { $docParams["ConfigPath"] = $ConfigPath }
         & (Join-Path $PSScriptRoot "05-doctor.ps1") @docParams
     }
+}
+} finally {
+    $kitMutex.ReleaseMutex()
+    $kitMutex.Dispose()
 }

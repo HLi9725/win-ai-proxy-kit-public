@@ -245,3 +245,39 @@ function Test-AdvancedRouting($Settings) {
     if ($flag -isnot [bool]) { throw 'advancedRouting 必须为布尔值' }
     return $flag
 }
+
+function Get-CliEnvironment($proxyUrl, $noProxy) {
+    $cmdEnv = @"
+@echo off
+setlocal
+set "HTTP_PROXY=$proxyUrl"
+set "HTTPS_PROXY=$proxyUrl"
+set "ALL_PROXY=$proxyUrl"
+set "NO_PROXY=$noProxy"
+set "NODE_USE_ENV_PROXY=1"
+"@
+    return $cmdEnv
+}
+
+function Get-CodexCommand($proxyUrl, $noProxy) {
+    $cmdEnv = Get-CliEnvironment $proxyUrl $noProxy
+    $codexCmd = $cmdEnv + "`r`n" + @'
+where.exe $PATH:codex.exe >nul 2>&1
+if not errorlevel 1 goto :exe
+where.exe $PATH:codex.cmd >nul 2>&1
+if not errorlevel 1 goto :cmd
+if exist "%APPDATA%\npm\codex.cmd" goto :npm_cmd
+echo Codex CLI not found 1>&2
+exit /b 1
+:exe
+codex.exe %*
+exit /b %ERRORLEVEL%
+:cmd
+call codex.cmd %*
+exit /b %ERRORLEVEL%
+:npm_cmd
+call "%APPDATA%\npm\codex.cmd" %*
+exit /b %ERRORLEVEL%
+'@
+    return $codexCmd
+}

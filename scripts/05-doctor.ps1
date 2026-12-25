@@ -1,11 +1,13 @@
 ﻿param(
     [string]$ConfigPath = "",
     [ValidateSet("all", "init", "flclash", "launchers", "global-env", "proxifier", "firefox")][string]$Scope = "all",
-    [ValidateSet("", "follow", "subscription", "static")][string]$EffectiveIpMode = "",
+    [ValidateSet("", "auto", "follow", "subscription", "static")][string]$EffectiveIpMode = "",
     [string[]]$AiBrowsers = @()
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
+$kitMutex = Enter-KitLock
+try {
 $root = Get-KitRoot
 
 $config = $null
@@ -278,16 +280,60 @@ function Test-FirefoxWebRtcStep {
 }
 
 function Test-FlClashOverrideStep {
-    $plainPath = Join-Path $root "output\flclash-override.js"
-    $dpapiPath = Join-Path $root "output\flclash-override.js.dpapi"
-    $hasPlain = (Test-Path $plainPath) -and ((Get-Item $plainPath).Length -gt 0)
-    $hasDpapi = (Test-Path $dpapiPath) -and ((Get-Item $dpapiPath).Length -gt 0)
-    if ($hasPlain -or $hasDpapi) {
-        $which = if ($hasPlain -and $hasDpapi) { "$plainPath / $dpapiPath" } elseif ($hasPlain) { $plainPath } else { $dpapiPath }
-        Report-Ok "FlClash 覆写脚本已生成：$which"
-    } else {
-        Report-Err "未检测到生成的覆写脚本（output\flclash-override.js 或 .dpapi），请先运行菜单 [2]"
+    try {
+        $status = @{}
+        $verify = @{ConfigPath=$ConfigPath; VerificationStatus=$status; VerifyExisting=$true; IpMode=$EffectiveIpMode; AiBrowsers=$AiBrowsers}
+        & (Join-Path $PSScriptRoot '02-flclash.ps1') @verify
+        if ($status.SyntaxChecked) {
+            Report-Ok 'FlClash 覆写脚本已生成，模式、配置、PAC 及语法校验通过。'
+        } else {
+            Report-Warn '覆写文件和 PAC 内容与配置一致。未安装 Node.js，已跳过 JS 和 PAC 语法校验。'
+        }
+    } catch {
+        $message = $_.Exception.Message
+        if ($Scope -eq 'all' -and $message -match '覆写内容与当前|覆写文件缺失') {
+            $message += '。若上次在菜单 [2] 临时选择了其他出口或浏览器，请同步修改配置或按当前配置重新生成。'
+        }
+        Report-Err "FlClash 覆写校验未通过：$message"
     }
+}
+
+function Test-CodexCommandStep {
+    $cmd = Join-Path $env:LOCALAPPDATA 'GrokBotLauncher\codex-proxy.cmd'
+    if (-not [IO.File]::Exists($cmd)) {
+        if ($Scope -eq 'all') {
+            # 卸载或回滚后的空目录不代表已安装模式 1。
+            $folder = Split-Path $cmd -Parent
+            $desktop = [Environment]::GetFolderPath("Desktop")
+            $found = $false
+            foreach ($name in $script:KitLauncherFiles) {
+                if ([IO.File]::Exists((Join-Path $folder $name))) { $found = $true; break }
+            }
+            if ($desktop -and -not $found) {
+                foreach ($name in $script:KitDesktopEntries) {
+                    if ([IO.File]::Exists((Join-Path $desktop $name))) { $found = $true; break }
+                }
+            }
+            if (-not $found) {
+                Write-Info '未启用模式 1 启动器，跳过 Codex 启动器校验。'
+                return
+            }
+        }
+        Report-Err '缺少 Codex CLI 启动器'
+        return
+    }
+    $expected = Get-CodexCommand $proxyUrl $noProxyExpected
+    if (-not [string]::Equals([IO.File]::ReadAllText($cmd), $expected, [StringComparison]::Ordinal)) {
+        Report-Err 'Codex CLI 启动器为空、内容损坏或代理配置已过期，请检查菜单 [3]。'
+        return
+    }
+    $cli = Get-Command codex.exe,codex.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $npmCmd = Join-Path $env:APPDATA 'npm\codex.cmd'
+    if ($cli -and [IO.File]::Exists($cli.Source) -and (Get-Item -LiteralPath $cli.Source).Length -gt 0) {
+        Report-Ok 'Codex CLI 启动器匹配，已从 PATH 找到命令。'
+    } elseif ([IO.File]::Exists($npmCmd) -and (Get-Item -LiteralPath $npmCmd).Length -gt 0) {
+        Report-Ok 'Codex CLI 启动器匹配，已找到 npm 备用命令。'
+    } else { Report-Warn 'Codex 启动器配置匹配，但 PATH 和 npm 目录未找到可用 CLI。' }
 }
 
 function Test-LaunchersStep {
@@ -328,12 +374,7 @@ function Test-LaunchersStep {
         Report-Err "未找到 CMD 辅助脚本：$claudeCmd"
     }
 
-    $codexCmd = Join-Path $env:LOCALAPPDATA "GrokBotLauncher\codex-proxy.cmd"
-    if (Test-Path $codexCmd) {
-        Report-Ok "Codex CLI 辅助脚本已生成：$codexCmd"
-    } else {
-        Report-Warn "未找到 Codex CLI 辅助脚本：$codexCmd"
-    }
+    Test-CodexCommandStep
 
     $desktop = [Environment]::GetFolderPath("Desktop")
     if ($desktop -and (Test-Path $desktop)) {
@@ -403,6 +444,8 @@ function Test-InitStep {
 
 switch ($Scope) {
     "all" {
+        Test-FlClashOverrideStep
+        Test-CodexCommandStep
         Test-PortStep
         Test-WinInetStep
         Test-GlobalEnvSummaryStep
@@ -455,3 +498,7 @@ if ($script:CheckErr -gt 0) {
     Write-Ok "校验通过（通过 $($script:CheckOk) 项）"
 }
 Write-Host "==================================================" -ForegroundColor Cyan
+} finally {
+    $kitMutex.ReleaseMutex()
+    $kitMutex.Dispose()
+}

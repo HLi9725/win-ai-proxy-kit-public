@@ -6,6 +6,8 @@
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
+$kitMutex = Enter-KitLock
+try {
 
 if ($Rollback) {
     Restore-ProxyEnv
@@ -28,6 +30,8 @@ if (-not $Apply) {
     }
 }
 
+Undo-KitBatch
+$plan = @()
 $extras = @(Get-WinInetBypassList -Config $config)
 if ($extras.Count -gt 0) {
     $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
@@ -52,8 +56,7 @@ if ($extras.Count -gt 0) {
         }
     }
     if ($added.Count -gt 0) {
-        Invoke-KitChange Registry ProxyOverride { Set-ManagedValue Registry ProxyOverride ($items -join ";") }
-        Write-Ok "已向 Windows ProxyOverride 追加内网绕过：$($added -join ', ')"
+        $plan += New-KitItem Registry ProxyOverride ($items -join ";")
     } else {
         Write-Info "Windows ProxyOverride 已包含所有内网排除域名，无需重复添加。"
     }
@@ -65,9 +68,10 @@ foreach ($key in $script:ProxyEnvKeys) {
         NODE_USE_ENV_PROXY { '1' }
         default { $proxyUrl }
     }
-    Invoke-KitChange User $key { Set-ManagedValue User $key $desired }
+    $plan += New-KitItem User $key $desired
 }
 
+Invoke-KitBatch $plan
 Write-Ok "已写入 Windows User 级全局代理环境变量："
 Write-Host "  HTTP_PROXY         = $proxyUrl"
 Write-Host "  HTTPS_PROXY        = $proxyUrl"
@@ -81,4 +85,8 @@ if (-not $SkipVerify) {
     $docParams = @{ Scope = "global-env" }
     if ($ConfigPath) { $docParams["ConfigPath"] = $ConfigPath }
     & (Join-Path $PSScriptRoot "05-doctor.ps1") @docParams
+}
+} finally {
+    $kitMutex.ReleaseMutex()
+    $kitMutex.Dispose()
 }
