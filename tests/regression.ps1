@@ -20,6 +20,7 @@ function Set-Clipboard { throw 'unexpected clipboard' }
 function Start-Process { throw 'unexpected launch' }
 function Get-ItemProperty { [pscustomobject]@{ProxyOverride=$fake.ProxyOverride;ProxyServer='private-marker'} }
 function Get-Process { }
+function Get-NetTCPConnection { }
 # Replace Windows adapters in the test copy before invoking any mode.
 $state = [IO.File]::ReadAllText("$dir\state.ps1")
 $state = $state -replace "(?s)        User \{ return .*?        default", '        User { return $fake[$Target] }
@@ -32,6 +33,12 @@ Assert-Check ($state -notmatch 'EnvironmentVariable|ItemProperty|Get-Item ') 'Wi
 Set-Content "$dir\state.ps1" $state -Encoding UTF8
 $launch = [IO.File]::ReadAllText("$dir\03-mode-launchers.ps1").Replace('[Environment]::GetFolderPath("Desktop")','$env:LOCALAPPDATA')
 Set-Content "$dir\03-mode-launchers.ps1" $launch -Encoding UTF8
+$doctorSrc = [IO.File]::ReadAllText("$dir\05-doctor.ps1")
+$doctorSrc = $doctorSrc.Replace('[Environment]::GetEnvironmentVariable($k, $scopeName)', '$(if ($fake.ContainsKey($k)) { $fake[$k] } else { $null })')
+$doctorSrc = $doctorSrc.Replace('[Environment]::GetEnvironmentVariable($k, "User")', '$(if ($fake.ContainsKey($k)) { $fake[$k] } else { $null })')
+$doctorSrc = $doctorSrc.Replace('[Environment]::GetFolderPath("Desktop")', '$env:LOCALAPPDATA')
+$doctorSrc = $doctorSrc -replace '(?m)^\s*\$script:PortOpen = Test-LocalPortOpen .*', '    $script:PortOpen = $false'
+Set-Content "$dir\05-doctor.ps1" $doctorSrc -Encoding UTF8
 . "$dir\common.ps1"
 $configFile = "$tmpRoot\config.local.json"
 $cfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -46,13 +53,15 @@ $cfg | ConvertTo-Json -Depth 10 | Set-Content $configFile -Encoding UTF8
 & "$dir\02-flclash.ps1" -DryRun
 & "$dir\03-mode-proxifier.ps1" -DryRun
 Assert-Check (!(Test-Path "$tmpRoot\output")) 'dry run no output'
-& "$dir\03-mode-global-env.ps1" -Apply
+$globalLog = & "$dir\03-mode-global-env.ps1" -Apply *>&1 | Out-String
+Assert-Check ($globalLog -match '5 个 User 级全局代理环境变量均已按配置写入') 'global-env auto-verify passes'
 & "$dir\03-mode-global-env.ps1" -Apply
 Assert-Check ($fake.HTTP_PROXY -eq 'http://127.0.0.1:7890') 'global mode'
 $settings = "$tmpRoot\.claude\settings.json"
 $original = '{"env":{"KEEP":"demo","HTTP_PROXY":"original"},"theme":"dark"}'
 Write-Utf8NoBom $settings $original
-& "$dir\03-mode-launchers.ps1"
+$launchLog = & "$dir\03-mode-launchers.ps1" *>&1 | Out-String
+Assert-Check (($launchLog -match 'Claude Code 配置已生效') -and ($launchLog -match 'CMD 辅助脚本已生成')) 'launchers auto-verify passes'
 & "$dir\03-mode-launchers.ps1"
 Assert-Check ($fake.HTTP_PROXY -eq 'original' -and $null -eq $fake.ALL_PROXY) 'mode switch restores original'
 $obj = Get-Content $settings -Raw | ConvertFrom-Json
@@ -71,9 +80,11 @@ $ff = "$tmpRoot\Mozilla\Firefox\Profiles\fake\user.js"
 $pref = 'user_pref("media.peerconnection.enabled", false);'
 $initial = "$pref`nuser_pref(`"media.peerconnection.enabled`", true);`n// $pref"
 Write-Utf8NoBom $ff $initial
-& "$dir\04-firefox-privacy.ps1"
+$ffLog = & "$dir\04-firefox-privacy.ps1" *>&1 | Out-String
+Assert-Check ($ffLog -match '1/1 个配置目录已保护') 'firefox auto-verify passes'
 $updated = [IO.File]::ReadAllText($ff)
-& "$dir\04-firefox-privacy.ps1"
+$ffLog = & "$dir\04-firefox-privacy.ps1" *>&1 | Out-String
+Assert-Check ($ffLog -match '1/1 个配置目录已保护') 'firefox auto-verify passes'
 Assert-Check ((Get-WebRtcState $updated) -eq 'false' -and $updated -ceq [IO.File]::ReadAllText($ff)) 'Firefox precedence and idempotence'
 foreach ($policy in 'direct','subscription','reject','residential') {
     $cfg.flclash.fallbackPolicy = $policy
@@ -104,10 +115,10 @@ Assert-Check ($fake.ProxyOverride -ne 'internal') 'registry append'
 Restore-KitChanges
 Assert-Check ($fake.ProxyOverride -eq 'internal' -and [IO.File]::ReadAllText($settings) -ceq $original -and [IO.File]::ReadAllText($ff) -ceq $initial) 'restore original files and registry'
 Assert-Check ((Test-Path $PROFILE) -and !(Test-Path "$tmpRoot\GrokBotLauncher\claude-proxy.cmd")) 'preserve conflict and remove generated file'
-$doctor = [IO.File]::ReadAllText("$dir\05-doctor.ps1")
-$doctor = $doctor.Replace('[Environment]::GetEnvironmentVariable($k, $scope)',"'private-marker'") -replace '(?m)^\$portOpen = .*', '$portOpen = $false'
-Set-Content "$dir\05-doctor.ps1" $doctor -Encoding UTF8
+$prevHttp = $fake['HTTP_PROXY']
+$fake['HTTP_PROXY'] = 'private-marker'
 $log = & "$dir\05-doctor.ps1" *>&1 | Out-String
+if ($null -eq $prevHttp) { $fake.Remove('HTTP_PROXY') } else { $fake['HTTP_PROXY'] = $prevHttp }
 Assert-Check ($log -match 'HTTP_PROXY' -and $log -notmatch 'private-marker') 'doctor redaction'
 $empty = "$tmpRoot\empty.txt"
 [IO.File]::WriteAllText($empty,'')
@@ -562,6 +573,22 @@ Assert-Check ($docSysProxyLog -match 'Windows 系统代理未启用或未指向'
 $conflictRejected = $false
 try { & "$dir\02-flclash.ps1" -ConfigPath $defFile -AiBrowsers 'chrome,none' -DryRun -NoClipboard -NonInteractive } catch { $conflictRejected = $true }
 Assert-Check $conflictRejected 'BUG-06 mutually exclusive chrome,none rejected'
+
+# (Auto-Verify) Scoped checks: flclash (missing vs present), proxifier XML, init
+$docFcMissing = & "$dir\05-doctor.ps1" -ConfigPath $defFile -Scope flclash *>&1 | Out-String
+Assert-Check ($docFcMissing -match '未检测到生成的覆写脚本') 'doctor Scope=flclash flags missing override file'
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -NoClipboard -NonInteractive -SkipVerify
+$docFcOk = & "$dir\05-doctor.ps1" -ConfigPath $defFile -Scope flclash *>&1 | Out-String
+Assert-Check ($docFcOk -match 'FlClash 覆写脚本已生成') 'doctor Scope=flclash confirms generated override file'
+Restore-KitChanges
+$ppxTpl = [IO.File]::ReadAllText("$tmpRoot\templates\proxifier-profile.ppx.tpl", [Text.Encoding]::UTF8)
+$ppxRendered = $ppxTpl.Replace('{{PROXY_HOST}}','127.0.0.1').Replace('{{PROXY_PORT}}','7890').Replace('{{BYPASS_HOSTS}}','localhost')
+Write-Utf8NoBom "$tmpRoot\output\FlClash-AI.ppx" $ppxRendered
+$docPpx = & "$dir\05-doctor.ps1" -ConfigPath $defFile -Scope proxifier *>&1 | Out-String
+Assert-Check ($docPpx -match '首条为 FlClash Anti-Loop') 'doctor Scope=proxifier validates XML and anti-loop rule'
+Remove-Item "$tmpRoot\output\FlClash-AI.ppx" -Force -ErrorAction SilentlyContinue
+$docInit = & "$dir\05-doctor.ps1" -ConfigPath $defFile -Scope init *>&1 | Out-String
+Assert-Check ($docInit -match '环境初始化结果自动校验') 'doctor Scope=init runs cleanly under StrictMode'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

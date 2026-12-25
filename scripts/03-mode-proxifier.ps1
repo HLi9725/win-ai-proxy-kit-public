@@ -1,6 +1,7 @@
 ﻿param(
     [string]$ConfigPath = "",
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$SkipVerify
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -52,3 +53,9 @@ if (-not $proxifierExe) {
 
 Write-Host "  $outPath" -ForegroundColor Green
 Start-Process "explorer.exe" -ArgumentList "/select,`"$outPath`""
+
+if (-not $SkipVerify) {
+    $docParams = @{ Scope = "proxifier" }
+    if ($ConfigPath) { $docParams["ConfigPath"] = $ConfigPath }
+    & (Join-Path $PSScriptRoot "05-doctor.ps1") @docParams
+}

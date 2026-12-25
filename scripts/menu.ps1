@@ -46,7 +46,8 @@ while ($true) {
                 } catch {
                     Write-Warn "跳过 FlClash 覆写脚本生成：$($_.Exception.Message)（可稍后选菜单 [2] 单独生成）"
                 }
-                & (Join-Path $PSScriptRoot "04-firefox-privacy.ps1")
+                & (Join-Path $PSScriptRoot "04-firefox-privacy.ps1") -SkipVerify
+                & (Join-Path $PSScriptRoot "05-doctor.ps1") -ConfigPath $ConfigPath -Scope init
             }
             "2" { & (Join-Path $PSScriptRoot "02-flclash.ps1") -ConfigPath $ConfigPath }
             "3" { & (Join-Path $PSScriptRoot "03-mode-launchers.ps1") -ConfigPath $ConfigPath }

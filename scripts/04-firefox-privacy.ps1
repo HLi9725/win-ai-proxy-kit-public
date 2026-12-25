@@ -1,5 +1,6 @@
 ﻿param(
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$SkipVerify
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -40,3 +41,7 @@ foreach ($dir in $profiles) {
 }
 
 Write-Info "提示：请重启 Firefox 后访问 https://browserleaks.com/webrtc 验证显示 No Leak。"
+
+if (-not $DryRun -and -not $SkipVerify) {
+    & (Join-Path $PSScriptRoot "05-doctor.ps1") -Scope firefox
+}

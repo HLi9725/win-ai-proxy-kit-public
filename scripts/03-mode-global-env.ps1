@@ -1,7 +1,8 @@
 ﻿param(
     [string]$ConfigPath = "",
     [switch]$Apply,
-    [switch]$Rollback
+    [switch]$Rollback,
+    [switch]$SkipVerify
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -41,3 +42,9 @@ Write-Host "  NO_PROXY           = $noProxy"
 Write-Host "  NODE_USE_ENV_PROXY = 1"
 Write-Host ""
 Write-Warn "注意事项：请彻底重启相关软件和终端生效；使用此模式需保持 FlClash 常驻开启。"
+
+if (-not $SkipVerify) {
+    $docParams = @{ Scope = "global-env" }
+    if ($ConfigPath) { $docParams["ConfigPath"] = $ConfigPath }
+    & (Join-Path $PSScriptRoot "05-doctor.ps1") @docParams
+}

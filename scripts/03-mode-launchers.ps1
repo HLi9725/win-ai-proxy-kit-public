@@ -1,6 +1,7 @@
 ﻿param(
     [string]$ConfigPath = "",
-    [switch]$DryRun
+    [switch]$DryRun,
+    [switch]$SkipVerify
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -286,3 +287,9 @@ Invoke-KitChange File $claudeCmdPath { [System.IO.File]::WriteAllText($claudeCmd
 Write-Ok "已生成 CMD 辅助脚本：$claudeCmdPath"
 
 Write-Ok "模式 1（独立代理启动器）配置完成！"
+
+if (-not $SkipVerify) {
+    $docParams = @{ Scope = "launchers" }
+    if ($ConfigPath) { $docParams["ConfigPath"] = $ConfigPath }
+    & (Join-Path $PSScriptRoot "05-doctor.ps1") @docParams
+}

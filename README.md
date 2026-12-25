@@ -40,7 +40,11 @@ flowchart LR
   - 加密副本使用 **.NET 原生 DPAPI（`ProtectedData`，无 65K 长度限制）** 存于 `output\flclash-override.js.dpapi`。
 - **三种代理模式自由切换、互斥清理**：可随时在独立启动器、全局用户环境变量、Proxifier 透明代理间切换。
 - **Firefox 防 WebRTC 泄露**：自动扫描 `%APPDATA%\Mozilla\Firefox\Profiles\*`，幂等写入 `user_pref("media.peerconnection.enabled", false);`。
-- **只读一键体检 (`doctor`)**：检查 `127.0.0.1:7890` 端口、WinINET 系统代理、`ProxyOverride` 内网绕过、出口 IP、全局环境变量、运行中 AI 进程是否存在绕过代理的直连公网连接，以及 Firefox 防泄露状态（敏感环境变量值自动脱敏）。
+- **配置即自动校验（`05-doctor.ps1 -Scope ...`）**：每完成一项配置都会自动核验对应项目是否真正生效（无需用户手动敲命令测试）：
+  - 菜单 `[1]` 完成后自动校验 FlClash / Node / Git / Claude CLI 与 Firefox WebRTC 防泄露；
+  - 菜单 `[2]` 粘贴并重启 FlClash 后按回车即可自动校验覆写脚本、7890 端口、系统代理、出口 IP 与 AI 专用浏览器接管状态；
+  - 菜单 `[3]` / `[4]` / `[5]` 完成后自动校验启动器 / 5 个 User 环境变量（含脱敏与互斥检查）/ `.ppx` XML 与防死循环首条规则；
+  - 菜单 `[6]` 仍可随时执行全量只读体检。
 - **DPAPI 快照与冲突保护回滚**：使用 `%LOCALAPPDATA%\win-ai-proxy-kit\state` 记录修改前/后快照与 `pending` 写入状态；回滚时自动跳过后续被用户手动修改的文件并保留快照，绝不盲目覆盖。
 - **内置隔离回归测试**：`tests/regression.ps1` 使用临时目录和隔离的 Windows 适配器，不改动本机真实环境。
 

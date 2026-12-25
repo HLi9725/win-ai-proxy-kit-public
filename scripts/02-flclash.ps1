@@ -5,7 +5,8 @@
     [switch]$SkipIfConfigured,
     [ValidateSet("", "auto", "follow", "subscription", "static")][string]$IpMode = "",
     [string[]]$AiBrowsers = @(),
-    [switch]$NonInteractive
+    [switch]$NonInteractive,
+    [switch]$SkipVerify
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -357,3 +358,17 @@ if ($extras.Count -gt 0) {
     Write-Host "  5. 如需排除公司内网域名，可在 FlClash 设置「排除域名」中按需添加"
 }
 Write-Host "  6. 仪表盘点一次「暂停 → 启动」生效"
+
+if (-not $SkipVerify) {
+    $runVerify = $true
+    if (-not $NonInteractive -and -not [Console]::IsInputRedirected) {
+        Write-Host ""
+        $vAns = Read-Host "粘贴并「暂停 → 启动」FlClash 后，按回车立即自动校验是否生效（输入 n 跳过）"
+        if ($vAns -match "^[nN]$") { $runVerify = $false }
+    }
+    if ($runVerify) {
+        $docParams = @{ Scope = "flclash" }
+        if ($ConfigPath) { $docParams["ConfigPath"] = $ConfigPath }
+        & (Join-Path $PSScriptRoot "05-doctor.ps1") @docParams
+    }
+}
