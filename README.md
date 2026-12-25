@@ -92,24 +92,24 @@ win-ai-proxy-kit-public/
    cd win-ai-proxy-kit-public
    ```
 2. **按需准备私有配置**
-   - **普通机场用户（推荐）**：可直接跳过此步，无需手动修改 JSON，双击 `start.bat` 选菜单 `[5]` 即可使用 `follow` / `AI专属出口` 模式。
+   - **普通机场用户（推荐）**：可直接跳过此步，无需手动修改 JSON，双击 `start.bat` 选菜单 `[2]` 即可使用 `follow` / `AI专属出口` 模式。
    - **静态住宅 IP 用户（可选）**：将 `config.example.json` 复制为 `config.local.json`，启用 `residentialProxies` 并填入你的：
      - 静态住宅代理节点（服务器 IP、SOCKS5 端口、账号密码，并将对应 `"enabled"` 设为 `true`）
      - 期望出口 IP 列表（`expectedExitIps`，用于体检校验固定出口）
      - 可选：机场策略组候选名（`flclash.airportGroupCandidates`，留空也可自动识别）、内网绕过域名（`proxy.bypassDomains` / `proxy.winInetBypassExtra`）、订阅链接（`flclash.subscriptionUrls`）、GitHub 加速前缀（`flclash.githubMirror`）
 3. **双击运行 `start.bat`**，按菜单提示操作即可：
    ```text
-   [1] 新电脑一键初始化（装软件 + 配 FlClash + 配 Firefox）
-   [2] 切换方案 -> 模式 1：独立代理启动器（推荐，零全局污染）
-   [3] 切换方案 -> 模式 2：Windows 全局用户环境变量（免启动器）
-   [4] 切换方案 -> 模式 3：Proxifier 透明代理（引导下载 + 生成 .ppx）
-   [5] 更新 FlClash 覆写脚本（改 IP / 增规则后重新生成）
+   [1] 环境初始化（装常用软件 + 配 Firefox 防泄露；已有 FlClash 自动跳过）
+   [2] 生成 / 更新 FlClash 覆写脚本（首次配置 / 选出口模式 / 改 IP）
+   [3] 切换方案 -> 模式 1：独立代理启动器（推荐，零全局污染）
+   [4] 切换方案 -> 模式 2：Windows 全局用户环境变量（免启动器）
+   [5] 切换方案 -> 模式 3：Proxifier 透明代理（引导下载 + 生成 .ppx）
    [6] 一键环境体检（查出口 IP / 进程直连 / 防泄露）
    [7] 一键回滚（按快照恢复，跳过冲突项）
    [0] 退出
    ```
 4. **在 FlClash 中粘贴覆写脚本并重启代理（只需 10 秒，必做）**
-   - 运行菜单 **`[5]`** 后：
+   - 运行菜单 **`[2]`** 后：
      - **普通机场模式**（`follow` / `AI专属出口`）：自动生成无凭据脚本 `output\flclash-override.js` 并 **自动复制到剪贴板**。
      - **静态住宅 IP 模式**（`static`）：自动保存 DPAPI 加密副本 `output\flclash-override.js.dpapi`，在终端输入 `y` 确认后复制到剪贴板（粘贴后请及时清空剪贴板及历史记录）。
    - 打开 **FlClash → 工具 → 脚本 → 代理配置 → `Ctrl+V` 粘贴 → 保存**。
@@ -119,7 +119,7 @@ win-ai-proxy-kit-public/
      - 若选 `follow` 模式，直接跟随当前机场策略组节点。
    - 切到「仪表盘」确认：**出站模式「规则」+ 系统代理「开启」+ 虚拟网卡「关闭」**，点一次 **「暂停 → 启动」** 生效。
 5. **启用代理模式并一键验收**
-   - 在菜单中选择 **`[2]` / `[3]` / `[4]`** 启用对应代理模式（并彻底重启已打开的 AI 软件与终端）。
+   - 在菜单中选择 **`[3]` / `[4]` / `[5]`** 启用对应代理模式（并彻底重启已打开的 AI 软件与终端）。
    - 运行菜单 **`[6]` 一键环境体检**，确认端口 `7890` 监听正常、出口 IP 符合预期且 `疑似直连公网 = 0 条`。
 
 > **为什么 FlClash 脚本需要手动粘贴一次？** FlClash 的脚本绑定与启用状态存放在其私有的 `database.sqlite` 中（运行时会锁库且跨版本结构可能变化）。为避免直接改写数据库损坏应用配置，工具采用「自动生成 + 校验语法 + 复制到剪贴板 + 手动粘贴保存」的安全方式；其他配置（环境变量、启动器、内网绕过、Firefox 防泄露）均由工具自动完成。
@@ -140,7 +140,7 @@ win-ai-proxy-kit-public/
 
 ## `flclash.ipMode`（三种开箱可用出口模式）与 `fallbackPolicy` 策略
 
-在菜单 **`[5]` 更新 FlClash 覆写脚本** 时，可直接交互选择：
+在菜单 **`[2]` 生成 / 更新 FlClash 覆写脚本** 时，可直接交互选择：
 - **`[1] 跟随当前机场节点`**（`ipMode: "follow"`）：不注入 SOCKS5 节点、不新建额外策略组，AI 与 Firefox 直接跟随 FlClash 当前策略组所选节点，无需额外配置。
 - **`[2] AI 独立选择节点（推荐）`**（`ipMode: "subscription"`）：适合只有普通机场订阅或单跳 VPS 的用户——不注入 SOCKS5 节点，自动创建 **`AI专属出口`** 策略组（自动过滤剩余流量/到期提示等非节点条目，支持 `proxy-providers` 动态订阅），无需填写 `residentialProxies` 账密，`expectedExitIps` 可留空 `[]`。
 - **`[3] 静态住宅 IP`**（`ipMode: "static"`）：注入链式 SOCKS5 节点（`dialer-proxy`），创建 **`美国住宅出口`** 策略组实现主备热备；输出文件使用当前用户 DPAPI 加密保存，并自动拦截占位 IP/账号及非法端口。
@@ -173,7 +173,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/regression.ps1
 
 - `config.local.json`、`output/` 与 `installers/*.exe|*.msi|*.zip` 均已在 `.gitignore` 中忽略，**请勿将真实账密提交到任何远程仓库**。
 - `output\flclash-override.js.dpapi` 与 `%LOCALAPPDATA%\win-ai-proxy-kit\state\*.dat` 均使用 Windows 当前用户 DPAPI 加密，仅本机同一账户可解密。
-- 从菜单 `[5]` 确认将覆写脚本复制到剪贴板后（其中含代理凭据），粘贴到 FlClash 并保存后请及时覆盖或清空剪贴板及历史记录。
+- 从菜单 `[2]` 确认将覆写脚本复制到剪贴板后（其中含代理凭据），粘贴到 FlClash 并保存后请及时覆盖或清空剪贴板及历史记录。
 - 本工具**仅包含自动化配置脚本**，不提供任何代理节点、订阅或第三方软件破解授权。请确保在合法合规前提下使用。
 
 ## License

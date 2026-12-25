@@ -29,7 +29,7 @@ function Test-ValidResidentialProxy {
 }
 
 if ($SkipIfConfigured -and -not $DryRun -and (Test-FlClashConfigured)) {
-    Write-Ok "检测到本机已存在 FlClash 配置（$env:APPDATA\com.follow\clash），跳过重复配置；如需覆盖更新请选菜单 [5]。"
+    Write-Ok "检测到本机已存在 FlClash 配置（$env:APPDATA\com.follow\clash），跳过重复配置；如需生成或更新覆写脚本请选菜单 [2]。"
     return
 }
 
