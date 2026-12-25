@@ -34,7 +34,7 @@ function Resolve-AiBrowserProcesses {
     $list = New-Object System.Collections.Generic.List[string]
     foreach ($item in @($Items)) {
         if ($null -eq $item) { continue }
-        $parts = ([string]$item) -split '[,;\s]+'
+        $parts = ([string]$item) -split '[,，、;\s]+'
         foreach ($part in $parts) {
             $token = $part.Trim().ToLowerInvariant()
             if (-not $token) { continue }
@@ -180,7 +180,7 @@ $selectedBrowserInputs = if ($AiBrowsers.Count -gt 0) {
     $bPick = Read-Host "请输入编号（直接回车则按配置默认）"
     if ($bPick.Trim()) {
         $mapped = @()
-        foreach ($tok in ($bPick -split '[,;\s]+')) {
+        foreach ($tok in ($bPick -split '[,，、;\s]+')) {
             $t = $tok.Trim()
             if (-not $t) { continue }
             switch ($t) {

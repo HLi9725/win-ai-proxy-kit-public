@@ -393,6 +393,32 @@ Restore-KitChanges
 $badBrowserRejected = $false
 try { & "$dir\02-flclash.ps1" -ConfigPath $defFile -AiBrowsers 'opera' -DryRun -NoClipboard -NonInteractive } catch { $badBrowserRejected = $true }
 Assert-Check $badBrowserRejected 'invalid AiBrowsers option rejected'
+
+# (r) Chinese full-width comma / ideographic comma separators + RFC 1918 LAN rules before browser PROCESS-NAME
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -AiBrowsers 'chrome，edge' -NoClipboard -NonInteractive
+$zhCommaJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+($zhCommaJs + "`n" + @'
+const assert=require('assert');
+const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}]});
+const lanIdx=c.rules.indexOf('IP-CIDR,192.168.0.0/16,DIRECT,no-resolve');
+const chromeIdx=c.rules.indexOf('PROCESS-NAME,chrome.exe,AI专属出口');
+assert(lanIdx >= 0 && chromeIdx > lanIdx);
+assert(c.rules.includes('IP-CIDR,10.0.0.0/8,DIRECT,no-resolve'));
+assert(c.rules.includes('IP-CIDR,172.16.0.0/12,DIRECT,no-resolve'));
+assert(c.rules.includes('PROCESS-NAME,msedge.exe,AI专属出口'));
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'full-width comma AiBrowsers and LAN direct precedence'
+Restore-KitChanges
+& "$dir\02-flclash.ps1" -ConfigPath $defFile -AiBrowsers 'firefox、chrome' -NoClipboard -NonInteractive
+$zhEnumJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+($zhEnumJs + "`n" + @'
+const assert=require('assert');
+const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}]});
+assert(c.rules.includes('PROCESS-NAME,firefox.exe,AI专属出口'));
+assert(c.rules.includes('PROCESS-NAME,chrome.exe,AI专属出口'));
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'ideographic comma AiBrowsers parsed cleanly'
+Restore-KitChanges
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }
