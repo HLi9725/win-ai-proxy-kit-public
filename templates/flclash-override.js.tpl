@@ -1,63 +1,150 @@
 // 由 win-ai-proxy-kit 自动生成，请勿在此文件外手动硬编码密码。
 const main = (config) => {
-  const groupNames = new Set(
-    (config["proxy-groups"] || []).map((group) => group.name),
-  );
+  const ipMode = {{IP_MODE_JSON}}; // "follow" | "subscription" | "static"
   const airportCandidates = {{AIRPORT_GROUPS_JSON}};
-  const proxy = airportCandidates.find((name) => groupNames.has(name));
-
-  if (!proxy) throw new Error("未匹配订阅代理组，请检查 airportGroupCandidates");
-
-  const hasResidential = {{HAS_RESIDENTIAL_BOOL}};
-  const residentialGroup = hasResidential ? "美国住宅出口" : "AI专属出口";
   const fallback = {{FALLBACK_JSON}};
-  const original = config.rules || [];
-  // Preserve subscription order. Only explicit subscription mode keeps its catch-all.
-  const catchAll = /^\s*(MATCH|FINAL)\s*,/i;
-  const inherited = fallback === "direct"
-    ? []
-    : (fallback === "subscription"
-        ? original
-        : original.filter(rule => !catchAll.test(rule)));
-  const lastRule = fallback === "direct"
-    ? "MATCH,DIRECT"
-    : (fallback === "reject" ? "MATCH,REJECT" : `MATCH,${residentialGroup}`);
-
   const residentialNodeNames = {{PROXY_NAMES_ARRAY}};
   const removeNames = new Set(["美国原生住宅IP", ...residentialNodeNames]);
-  let selectProxies = [];
+  const reservedGroupNames = new Set(["美国住宅出口", "AI专属出口"]);
+  const infoNodeRe = /(剩余流量|套餐到期|到期时间|过期时间|距离下次|流量重置|官网|网址|更新订阅|traffic|expire|reset|website)/i;
 
-  if (hasResidential) {
-    // 1. 添加美国原生静态住宅 IP 节点（均通过当前订阅的 proxy 组作为第一跳中转）
-    config.proxies = (config.proxies || []).filter(
-      (item) => !removeNames.has(item.name),
+  const providerNames =
+    config["proxy-providers"] && typeof config["proxy-providers"] === "object"
+      ? Object.keys(config["proxy-providers"]).filter(Boolean)
+      : [];
+
+  const rawProxies = Array.isArray(config.proxies) ? config.proxies : [];
+  const allNodeNames = Array.from(
+    new Set(
+      rawProxies
+        .map((item) =>
+          item && typeof item.name === "string" ? item.name.trim() : "",
+        )
+        .filter((name) => name && !removeNames.has(name)),
+    ),
+  );
+  const filteredNodes = allNodeNames.filter((name) => !infoNodeRe.test(name));
+  const realNodes = filteredNodes.length > 0 ? filteredNodes : allNodeNames;
+
+  // 移除旧的「美国住宅出口 / AI专属出口」，并清理其他策略组中可能存在的循环引用
+  const existingGroups = (
+    Array.isArray(config["proxy-groups"]) ? config["proxy-groups"] : []
+  )
+    .filter(
+      (g) =>
+        g &&
+        typeof g.name === "string" &&
+        g.name.trim() &&
+        !reservedGroupNames.has(g.name),
+    )
+    .map((g) => {
+      if (Array.isArray(g.proxies)) {
+        return {
+          ...g,
+          proxies: g.proxies.filter((n) => !reservedGroupNames.has(n)),
+        };
+      }
+      return { ...g };
+    });
+
+  const existingGroupNames = new Set(existingGroups.map((g) => g.name));
+  const candidateMatch = airportCandidates.find(
+    (name) => !reservedGroupNames.has(name) && existingGroupNames.has(name),
+  );
+  const firstSelect = existingGroups.find((g) => g.type === "select");
+  let proxy =
+    candidateMatch ||
+    (firstSelect && firstSelect.name) ||
+    (existingGroups[0] && existingGroups[0].name) ||
+    "";
+
+  if (!proxy) {
+    if (realNodes.length > 0 || providerNames.length > 0) {
+      const defaultGroup = {
+        name: "默认代理",
+        type: "select",
+      };
+      if (realNodes.length > 0) defaultGroup.proxies = realNodes;
+      if (providerNames.length > 0) defaultGroup.use = providerNames;
+      existingGroups.unshift(defaultGroup);
+      proxy = "默认代理";
+    } else {
+      throw new Error(
+        "未检测到可用订阅策略组、节点或 proxy-providers，请先在 FlClash 中导入可用订阅",
+      );
+    }
+  }
+
+  // 若移除循环引用后某个策略组 proxies 变空且无 use，补回安全兜底防止内核报错
+  for (const g of existingGroups) {
+    const hasUse = Array.isArray(g.use) && g.use.length > 0;
+    if (Array.isArray(g.proxies) && g.proxies.length === 0 && !hasUse) {
+      g.proxies =
+        g.name === proxy
+          ? realNodes.length > 0
+            ? realNodes
+            : ["DIRECT"]
+          : [proxy];
+    }
+  }
+
+  const original = Array.isArray(config.rules) ? config.rules : [];
+  // Preserve subscription order. Only explicit subscription mode keeps its catch-all.
+  const catchAll = /^\s*(MATCH|FINAL)\s*,/i;
+  const inherited =
+    fallback === "direct"
+      ? []
+      : fallback === "subscription"
+        ? original
+        : original.filter((rule) => !catchAll.test(rule));
+
+  let aiTarget = proxy;
+  if (ipMode === "static") {
+    // 1. 静态住宅 IP 模式：注入美国原生静态住宅 IP 链式节点（以当前订阅 proxy 组为第一跳中转）
+    config.proxies = rawProxies.filter(
+      (item) => item && !removeNames.has(item.name),
     );
     config.proxies.push(
 {{PROXIES_BLOCK}}
     );
-    selectProxies = [...residentialNodeNames, proxy];
-  } else {
-    // 无静态 IP 模式：不注入 SOCKS5 节点，将当前订阅的基础组、其他策略组和全部节点列入「AI专属出口」供自由选择
-    const otherGroups = (config["proxy-groups"] || [])
-      .map((g) => g && g.name)
-      .filter((name) => name && name !== proxy && name !== "美国住宅出口" && name !== "AI专属出口");
-    const subNodes = (config.proxies || [])
-      .map((item) => item && item.name)
+    aiTarget = "美国住宅出口";
+    existingGroups.unshift({
+      name: aiTarget,
+      type: "select",
+      proxies: [...residentialNodeNames, proxy],
+    });
+  } else if (ipMode === "subscription") {
+    // 2. AI 独立选择节点模式（推荐）：不注入 SOCKS5，生成「AI专属出口」供自由选择
+    const otherGroups = existingGroups
+      .map((g) => g.name)
       .filter((name) => name && name !== proxy);
-    selectProxies = [proxy, ...Array.from(new Set([...otherGroups, ...subNodes]))];
+    const selectProxies = [
+      proxy,
+      ...Array.from(new Set([...otherGroups, ...realNodes])).filter(
+        (name) => name !== proxy,
+      ),
+    ];
+    const aiGroup = {
+      name: "AI专属出口",
+      type: "select",
+      proxies: selectProxies,
+    };
+    if (providerNames.length > 0) {
+      aiGroup.use = providerNames;
+    }
+    aiTarget = "AI专属出口";
+    existingGroups.unshift(aiGroup);
   }
+  // 3. follow 模式：不注入 SOCKS5 也不新建额外策略组，AI 流量直接跟随 proxy
 
-  // 2. 添加可一键切换的 AI 出口策略组
-  config["proxy-groups"] = (config["proxy-groups"] || []).filter(
-    (group) =>
-      group.name !== "美国住宅出口" && group.name !== "AI专属出口",
-  );
-  config["proxy-groups"].unshift({
-    name: residentialGroup,
-    type: "select",
-    proxies: selectProxies,
-  });
+  const lastRule =
+    fallback === "direct"
+      ? "MATCH,DIRECT"
+      : fallback === "reject"
+        ? "MATCH,REJECT"
+        : `MATCH,${aiTarget}`;
 
+  config["proxy-groups"] = existingGroups;
   config["find-process-mode"] = "strict";
   config.profile = { ...(config.profile || {}), "store-selected": true };
 
@@ -67,33 +154,33 @@ const main = (config) => {
     "IP-CIDR6,::1/128,DIRECT,no-resolve",
 
     // Codex / ChatGPT / OpenAI
-    `PROCESS-NAME,ChatGPT.exe,${residentialGroup}`,
-    `PROCESS-NAME,codex.exe,${residentialGroup}`,
-    `PROCESS-NAME,codex-code-mode-host.exe,${residentialGroup}`,
-    `DOMAIN-SUFFIX,chatgpt.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,openai.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,oaistatic.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,oaiusercontent.com,${residentialGroup}`,
+    `PROCESS-NAME,ChatGPT.exe,${aiTarget}`,
+    `PROCESS-NAME,codex.exe,${aiTarget}`,
+    `PROCESS-NAME,codex-code-mode-host.exe,${aiTarget}`,
+    `DOMAIN-SUFFIX,chatgpt.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,openai.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,oaistatic.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,oaiusercontent.com,${aiTarget}`,
 
     // Antigravity / Gemini / Google Cloud SDK
-    `PROCESS-NAME,Antigravity.exe,${residentialGroup}`,
-    `PROCESS-NAME,Antigravity IDE.exe,${residentialGroup}`,
-    `PROCESS-NAME,language_server.exe,${residentialGroup}`,
-    `PROCESS-NAME,agy-node.exe,${residentialGroup}`,
-    `PROCESS-NAME,agy.exe,${residentialGroup}`,
-    `DOMAIN-SUFFIX,google.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,googleapis.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,gstatic.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,googleusercontent.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,antigravity-unleash.goog,${residentialGroup}`,
-    `DOMAIN-SUFFIX,run.app,${residentialGroup}`,
-    `DOMAIN-SUFFIX,gcr.io,${residentialGroup}`,
-    `DOMAIN-SUFFIX,pkg.dev,${residentialGroup}`,
-    `DOMAIN-SUFFIX,gemini.google.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,aistudio.google.com,${residentialGroup}`,
+    `PROCESS-NAME,Antigravity.exe,${aiTarget}`,
+    `PROCESS-NAME,Antigravity IDE.exe,${aiTarget}`,
+    `PROCESS-NAME,language_server.exe,${aiTarget}`,
+    `PROCESS-NAME,agy-node.exe,${aiTarget}`,
+    `PROCESS-NAME,agy.exe,${aiTarget}`,
+    `DOMAIN-SUFFIX,google.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,googleapis.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,gstatic.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,googleusercontent.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,antigravity-unleash.goog,${aiTarget}`,
+    `DOMAIN-SUFFIX,run.app,${aiTarget}`,
+    `DOMAIN-SUFFIX,gcr.io,${aiTarget}`,
+    `DOMAIN-SUFFIX,pkg.dev,${aiTarget}`,
+    `DOMAIN-SUFFIX,gemini.google.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,aistudio.google.com,${aiTarget}`,
 
     // Firefox 专用浏览器（金融 + AI 全走指定出口，不漏子域名）
-    `PROCESS-NAME,firefox.exe,${residentialGroup}`,
+    `PROCESS-NAME,firefox.exe,${aiTarget}`,
 
     // Git / GitHub（大流量，走普通高速节点）
     `PROCESS-NAME,git.exe,${proxy}`,
@@ -108,58 +195,58 @@ const main = (config) => {
     `DOMAIN-SUFFIX,githubcopilot.com,${proxy}`,
 
     // Cursor
-    `PROCESS-NAME,Cursor.exe,${residentialGroup}`,
-    `PROCESS-NAME,cursor-agent.exe,${residentialGroup}`,
-    `PROCESS-NAME,node.exe,${residentialGroup}`,
-    `DOMAIN-SUFFIX,cursor.sh,${residentialGroup}`,
-    `DOMAIN-SUFFIX,cursor.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,cursorapi.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,cursor-cdn.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,cursorvm.com,${residentialGroup}`,
+    `PROCESS-NAME,Cursor.exe,${aiTarget}`,
+    `PROCESS-NAME,cursor-agent.exe,${aiTarget}`,
+    `PROCESS-NAME,node.exe,${aiTarget}`,
+    `DOMAIN-SUFFIX,cursor.sh,${aiTarget}`,
+    `DOMAIN-SUFFIX,cursor.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,cursorapi.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,cursor-cdn.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,cursorvm.com,${aiTarget}`,
 
     // Claude
-    `PROCESS-NAME,Claude.exe,${residentialGroup}`,
-    `PROCESS-NAME,claude.exe,${residentialGroup}`,
-    `PROCESS-NAME,claude-desktop.exe,${residentialGroup}`,
-    `PROCESS-NAME,claude-ssh-proxy.exe,${residentialGroup}`,
-    `DOMAIN-SUFFIX,claude.ai,${residentialGroup}`,
-    `DOMAIN-SUFFIX,claude.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,claudeusercontent.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,anthropic.com,${residentialGroup}`,
+    `PROCESS-NAME,Claude.exe,${aiTarget}`,
+    `PROCESS-NAME,claude.exe,${aiTarget}`,
+    `PROCESS-NAME,claude-desktop.exe,${aiTarget}`,
+    `PROCESS-NAME,claude-ssh-proxy.exe,${aiTarget}`,
+    `DOMAIN-SUFFIX,claude.ai,${aiTarget}`,
+    `DOMAIN-SUFFIX,claude.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,claudeusercontent.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,anthropic.com,${aiTarget}`,
 
     // Grok / Grok Bot / xAI 登录与 API
-    `PROCESS-NAME,Grok Bot.exe,${residentialGroup}`,
-    `PROCESS-NAME,GrokBot.exe,${residentialGroup}`,
-    `DOMAIN-SUFFIX,grok.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,x.ai,${residentialGroup}`,
+    `PROCESS-NAME,Grok Bot.exe,${aiTarget}`,
+    `PROCESS-NAME,GrokBot.exe,${aiTarget}`,
+    `DOMAIN-SUFFIX,grok.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,x.ai,${aiTarget}`,
 
     // Meta / Muse from Meta 登录与 API
-    `PROCESS-NAME,Muse.Root.exe,${residentialGroup}`,
-    `PROCESS-NAME,Muse.ChromeHost.exe,${residentialGroup}`,
-    `PROCESS-NAME,Muse.FileWorker.exe,${residentialGroup}`,
-    `DOMAIN-SUFFIX,meta.ai,${residentialGroup}`,
-    `DOMAIN-SUFFIX,meta.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,facebook.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,fb.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,fbcdn.net,${residentialGroup}`,
-    `DOMAIN-SUFFIX,fbsbx.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,instagram.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,cdninstagram.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,whatsapp.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,whatsapp.net,${residentialGroup}`,
+    `PROCESS-NAME,Muse.Root.exe,${aiTarget}`,
+    `PROCESS-NAME,Muse.ChromeHost.exe,${aiTarget}`,
+    `PROCESS-NAME,Muse.FileWorker.exe,${aiTarget}`,
+    `DOMAIN-SUFFIX,meta.ai,${aiTarget}`,
+    `DOMAIN-SUFFIX,meta.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,facebook.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,fb.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,fbcdn.net,${aiTarget}`,
+    `DOMAIN-SUFFIX,fbsbx.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,instagram.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,cdninstagram.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,whatsapp.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,whatsapp.net,${aiTarget}`,
 
     // 公网 IP 检测（方便验证当前 AI 出口 IP）
-    `DOMAIN,ipwho.is,${residentialGroup}`,
-    `DOMAIN,api.myip.com,${residentialGroup}`,
-    `DOMAIN-SUFFIX,ipapi.co,${residentialGroup}`,
-    `DOMAIN,ident.me,${residentialGroup}`,
-    `DOMAIN,ip-api.com,${residentialGroup}`,
-    `DOMAIN,api.ip.sb,${residentialGroup}`,
-    `DOMAIN-SUFFIX,ipinfo.io,${residentialGroup}`,
-    `DOMAIN-SUFFIX,ipify.org,${residentialGroup}`,
+    `DOMAIN,ipwho.is,${aiTarget}`,
+    `DOMAIN,api.myip.com,${aiTarget}`,
+    `DOMAIN-SUFFIX,ipapi.co,${aiTarget}`,
+    `DOMAIN,ident.me,${aiTarget}`,
+    `DOMAIN,ip-api.com,${aiTarget}`,
+    `DOMAIN,api.ip.sb,${aiTarget}`,
+    `DOMAIN-SUFFIX,ipinfo.io,${aiTarget}`,
+    `DOMAIN-SUFFIX,ipify.org,${aiTarget}`,
 
     ...inherited,
-    ...(inherited.some(rule => catchAll.test(rule)) ? [] : [lastRule]),
+    ...(inherited.some((rule) => catchAll.test(rule)) ? [] : [lastRule]),
   ];
 
   return config;

@@ -124,12 +124,15 @@ win-ai-proxy-kit-public/
 
 ---
 
-## `flclash.ipMode`（有/无静态 IP 可选）与 `fallbackPolicy` 策略
+## `flclash.ipMode`（三种开箱可用出口模式）与 `fallbackPolicy` 策略
 
 在菜单 **`[5]` 更新 FlClash 覆写脚本** 时，可直接交互选择：
-- **`[1] 无静态 IP`**（`ipMode: "subscription"`）：适合只有普通机场订阅或单跳 VPS 的用户——不注入 SOCKS5 节点，自动创建 **`AI专属出口`** 策略组，在 FlClash 中自由选择任意节点专供 AI 与 Firefox 使用（且无需填写 `config.local.json` 账密，`expectedExitIps` 可留空 `[]`）。
-- **`[2] 有静态住宅 IP`**（`ipMode: "static"`）：注入链式 SOCKS5 节点（`dialer-proxy`），创建 **`美国住宅出口`** 策略组实现主备热备；输出文件使用当前用户 DPAPI 加密保存。
-- 默认 **`auto`**：配置了启用的 `residentialProxies` 时使用 `static`，为空时自动使用 `subscription`。
+- **`[1] 跟随当前机场节点`**（`ipMode: "follow"`）：不注入 SOCKS5 节点、不新建额外策略组，AI 与 Firefox 直接跟随 FlClash 当前策略组所选节点，无需额外配置。
+- **`[2] AI 独立选择节点（推荐）`**（`ipMode: "subscription"`）：适合只有普通机场订阅或单跳 VPS 的用户——不注入 SOCKS5 节点，自动创建 **`AI专属出口`** 策略组（自动过滤剩余流量/到期提示等非节点条目，支持 `proxy-providers` 动态订阅），无需填写 `residentialProxies` 账密，`expectedExitIps` 可留空 `[]`。
+- **`[3] 静态住宅 IP`**（`ipMode: "static"`）：注入链式 SOCKS5 节点（`dialer-proxy`），创建 **`美国住宅出口`** 策略组实现主备热备；输出文件使用当前用户 DPAPI 加密保存，并自动拦截占位 IP/账号及非法端口。
+- 默认 **`auto`**：仅当存在 `config.local.json` 且含已启用、非占位的有效 `residentialProxies` 时使用 `static`，否则自动使用 `subscription`。公开仓库 `config.example.json` 默认禁用示例住宅节点，复制即用不会误入静态模式。
+
+**机场策略组自动识别**：脚本优先匹配 `airportGroupCandidates`；未命中时自动选择订阅中的首个 `select` 策略组（或首个策略组）；若订阅没有任何 `proxy-groups`、只有独立节点或 `proxy-providers`，会自动创建 `默认代理` 策略组，并清理已有策略组中对 `美国住宅出口` / `AI专属出口` 的循环引用。体检脚本（`05-doctor.ps1`）会区分「动态出口 IP（未限定固定 IP）」与「静态固定出口 IP」。
 
 在 `config.local.json` 的 `flclash.fallbackPolicy` 中可选：
 

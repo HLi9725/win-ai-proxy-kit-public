@@ -36,7 +36,7 @@
       "username": "YOUR_PRIMARY_PROXY_USER",
       "password": "YOUR_PRIMARY_PROXY_PASS",
       "udp": true,
-      "enabled": true
+      "enabled": false
     },
     {
       "name": "美国住宅-备用",
@@ -46,7 +46,7 @@
       "username": "YOUR_BACKUP_PROXY_USER",
       "password": "YOUR_BACKUP_PROXY_PASS",
       "udp": true,
-      "enabled": true
+      "enabled": false
     }
   ],
   "apps": {
@@ -57,8 +57,5 @@
     "git": true,
     "claudeCode": true
   },
-  "expectedExitIps": [
-    "203.0.113.10",
-    "203.0.113.20"
-  ]
+  "expectedExitIps": []
 }

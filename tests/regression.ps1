@@ -37,7 +37,11 @@ $configFile = "$tmpRoot\config.local.json"
 $cfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $cfg.flclash.subscriptionUrls = @()
 $cfg.flclash.airportGroupCandidates = @('test')
+$cfg.residentialProxies[0].server = '198.18.0.10'
+$cfg.residentialProxies[0].username = 'demo-user'
 $cfg.residentialProxies[0].password = 'private-marker'
+$cfg.residentialProxies[0].enabled = $true
+if ($cfg.residentialProxies.Count -gt 1) { $cfg.residentialProxies[1].enabled = $false }
 $cfg | ConvertTo-Json -Depth 10 | Set-Content $configFile -Encoding UTF8
 & "$dir\02-flclash.ps1" -DryRun
 & "$dir\03-mode-proxifier.ps1" -DryRun
@@ -132,13 +136,17 @@ Remove-Item $configFile -Force -ErrorAction SilentlyContinue
 Remove-Item "$tmpRoot\output\flclash-override.js.dpapi" -Force -ErrorAction SilentlyContinue
 & "$dir\02-flclash.ps1" -SkipIfConfigured
 Assert-Check (!(Test-Path "$tmpRoot\output\flclash-override.js.dpapi")) 'SkipIfConfigured skips existing FlClash without config.local.json'
-# Test subscription (no static IP) mode even when residential credentials exist in config
+
+# Test subscription (no static IP) mode even when valid residential credentials exist in config
 $subCfgFile = "$tmpRoot\sub-config.json"
 $subCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $subCfg.flclash.airportGroupCandidates = @('test')
 $subCfg.flclash.ipMode = 'auto'
 $subCfg.flclash.fallbackPolicy = 'direct'
+$subCfg.residentialProxies[0].server = '198.18.0.10'
+$subCfg.residentialProxies[0].username = 'demo-user'
 $subCfg.residentialProxies[0].password = 'private-marker'
+$subCfg.residentialProxies[0].enabled = $true
 $subCfg | ConvertTo-Json -Depth 10 | Set-Content $subCfgFile -Encoding UTF8
 & "$dir\02-flclash.ps1" -ConfigPath $subCfgFile -IpMode subscription -NoClipboard -NonInteractive
 $subOut = "$tmpRoot\output\flclash-override.js"
@@ -147,34 +155,112 @@ Assert-Check ($subJs -notmatch 'private-marker') 'subscription mode never leaks 
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 ($subJs + "`n" + @'
 const assert=require('assert');
+// Standard matching group
 const origProxies=[{name:'HK-01',type:'ss'},{name:'US-01',type:'ss'}];
-const c=main({'proxy-groups':[{name:'test'},{name:'US-Auto'}],proxies:origProxies.slice(),rules:['DOMAIN,internal,DIRECT','MATCH,DIRECT']});
+const c=main({'proxy-groups':[{name:'test',type:'select'},{name:'US-Auto',type:'url-test'}],proxies:origProxies.slice(),rules:['DOMAIN,internal,DIRECT','MATCH,DIRECT']});
 assert.equal(c.proxies.length, 2);
 assert.equal(c['proxy-groups'][0].name, 'AI专属出口');
 assert.deepEqual(c['proxy-groups'][0].proxies, ['test','US-Auto','HK-01','US-01']);
 assert(c.rules.some(r=>r.includes('Claude.exe,AI专属出口')));
 assert(c.rules.some(r=>r.includes('firefox.exe,AI专属出口')));
 assert.equal(c.rules[c.rules.length-1], 'MATCH,DIRECT');
+
+// (a) Unlisted custom group "My VPN" auto-detected
+const c2=main({'proxy-groups':[{name:'AutoFast',type:'url-test'},{name:'My VPN',type:'select',proxies:['US-01']}],proxies:[{name:'US-01',type:'ss'}]});
+assert.equal(c2['proxy-groups'][0].name, 'AI专属出口');
+assert.equal(c2['proxy-groups'][0].proxies[0], 'My VPN');
+assert(c2.rules.some(r=>r.includes('github.com,My VPN')));
+
+// (b) Zero proxy-groups + standalone nodes + info nodes filtered
+const c3=main({proxies:[{name:'剩余流量：100GB'},{name:'套餐到期：2027-01-01'},{name:'Website: example.com'},{name:'HK-01'},{name:'US-01'}]});
+assert.equal(c3['proxy-groups'][0].name, 'AI专属出口');
+assert.equal(c3['proxy-groups'][1].name, '默认代理');
+assert.deepEqual(c3['proxy-groups'][1].proxies, ['HK-01','US-01']);
+assert.deepEqual(c3['proxy-groups'][0].proxies, ['默认代理','HK-01','US-01']);
+
+// (c) proxy-providers-only subscription
+const c4=main({'proxy-providers':{myprov:{type:'http',url:'https://example.com/sub'}}});
+assert.equal(c4['proxy-groups'][0].name, 'AI专属出口');
+assert.deepEqual(c4['proxy-groups'][0].use, ['myprov']);
+assert.equal(c4['proxy-groups'][1].name, '默认代理');
+assert.deepEqual(c4['proxy-groups'][1].use, ['myprov']);
+
+// (g) Circular reference removed + emptied group receives safe fallback
+const c5=main({'proxy-groups':[{name:'AI专属出口',type:'select',proxies:['My VPN']},{name:'My VPN',type:'select',proxies:['AI专属出口','HK-01']},{name:'LoopOnly',type:'select',proxies:['AI专属出口','美国住宅出口']}],proxies:[{name:'HK-01'}]});
+const myVpn=c5['proxy-groups'].find(g=>g.name==='My VPN');
+const loopOnly=c5['proxy-groups'].find(g=>g.name==='LoopOnly');
+assert.deepEqual(myVpn.proxies, ['HK-01']);
+assert.deepEqual(loopOnly.proxies, ['My VPN']);
+assert.equal(c5['proxy-groups'].filter(g=>g.name==='AI专属出口').length, 1);
 '@) | node -
-Assert-Check ($LASTEXITCODE -eq 0) 'subscription mode routing and group selection'
-# Test auto mode falls back to subscription when residentialProxies is empty
+Assert-Check ($LASTEXITCODE -eq 0) 'subscription mode auto-detect, info filter, providers, circular-ref guard'
+
+# (d) Test follow mode routes directly to detected group without creating extra AI group
 Restore-KitChanges
 Assert-Check (!(Test-Path $subOut)) 'Restore-KitChanges removes plain override'
-$subCfg.residentialProxies = @()
-$subCfg | ConvertTo-Json -Depth 10 | Set-Content $subCfgFile -Encoding UTF8
-& "$dir\02-flclash.ps1" -ConfigPath $subCfgFile -NoClipboard -NonInteractive
-Assert-Check (Test-Path $subOut) 'auto mode with empty residentialProxies generates plain override'
+& "$dir\02-flclash.ps1" -ConfigPath $subCfgFile -IpMode follow -NoClipboard -NonInteractive
+$followJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+Assert-Check ($followJs -notmatch 'private-marker') 'follow mode never leaks residential credentials'
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+($followJs + "`n" + @'
+const assert=require('assert');
+const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}]});
+assert(!c['proxy-groups'].some(g=>g.name==='AI专属出口' || g.name==='美国住宅出口'));
+assert(c.rules.some(r=>r.includes('Claude.exe,My VPN')));
+assert(c.rules.some(r=>r.includes('firefox.exe,My VPN')));
+assert(c.rules.some(r=>r.includes('github.com,My VPN')));
+assert.equal(c.rules[c.rules.length-1], 'MATCH,DIRECT');
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'follow mode routing without extra group'
+
+# (e) Test config with residentialProxies completely deleted works under StrictMode
 Restore-KitChanges
-Assert-Check (!(Test-Path $subOut)) 'Restore-KitChanges cleans up auto-mode plain override'
+$noResCfg = [ordered]@{
+    proxy = [ordered]@{ host='127.0.0.1'; port=7890; bypassDomains=@('localhost') }
+    flclash = [ordered]@{ ipMode='auto'; fallbackPolicy='direct' }
+}
+$noResFile = "$tmpRoot\no-res.json"
+$noResCfg | ConvertTo-Json -Depth 5 | Set-Content $noResFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $noResFile -NoClipboard -NonInteractive
+Assert-Check (Test-Path $subOut) 'deleted residentialProxies and optional fields work under StrictMode'
+Restore-KitChanges
+Assert-Check (!(Test-Path $subOut)) 'Restore-KitChanges cleans up no-res plain override'
+
+# (f) Test placeholder residential proxy: auto falls back to subscription, explicit static rejects
+$phCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$phCfg.flclash.ipMode = 'auto'
+$phCfg.residentialProxies[0].server = '203.0.113.10'
+$phCfg.residentialProxies[0].username = 'YOUR_PRIMARY_PROXY_USER'
+$phCfg.residentialProxies[0].password = 'YOUR_PRIMARY_PROXY_PASS'
+$phCfg.residentialProxies[0].enabled = $true
+if ($phCfg.residentialProxies.Count -gt 1) { $phCfg.residentialProxies[1].enabled = $false }
+$phFile = "$tmpRoot\placeholder.json"
+$phCfg | ConvertTo-Json -Depth 10 | Set-Content $phFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $phFile -NoClipboard -NonInteractive
+$phOut = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+Assert-Check ((Test-Path $subOut) -and ($phOut -notmatch 'YOUR_PRIMARY_PROXY_USER')) 'auto mode falls back to subscription on placeholder proxy'
+Restore-KitChanges
+$phStaticRejected = $false
+try { & "$dir\02-flclash.ps1" -ConfigPath $phFile -IpMode static -NoClipboard -NonInteractive } catch { $phStaticRejected = $true }
+Assert-Check $phStaticRejected 'explicit static mode rejects placeholder residential proxy'
+
 # Test invalid residential proxy port is rejected in static mode
 $badPortCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $badPortCfg.flclash.airportGroupCandidates = @('test')
+$badPortCfg.residentialProxies[0].server = '198.18.0.10'
+$badPortCfg.residentialProxies[0].username = 'demo-user'
+$badPortCfg.residentialProxies[0].password = 'demo-pass'
+$badPortCfg.residentialProxies[0].enabled = $true
 $badPortCfg.residentialProxies[0].port = 99999
 $badPortFile = "$tmpRoot\bad-port.json"
 $badPortCfg | ConvertTo-Json -Depth 10 | Set-Content $badPortFile -Encoding UTF8
 $badPortRejected = $false
 try { & "$dir\02-flclash.ps1" -ConfigPath $badPortFile -IpMode static -DryRun -NoClipboard -NonInteractive } catch { $badPortRejected = $true }
 Assert-Check $badPortRejected 'invalid residential port rejected'
+
+# (h) Test 05-doctor.ps1 with missing expectedExitIps under StrictMode
+$docLog = & "$dir\05-doctor.ps1" -ConfigPath $noResFile *>&1 | Out-String
+Assert-Check ($docLog -match 'Windows AI') 'doctor handles missing optional config fields'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

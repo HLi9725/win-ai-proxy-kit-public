@@ -3,12 +3,29 @@
     [switch]$DryRun,
     [switch]$NoClipboard,
     [switch]$SkipIfConfigured,
-    [ValidateSet("", "auto", "static", "subscription")][string]$IpMode = "",
+    [ValidateSet("", "auto", "follow", "subscription", "static")][string]$IpMode = "",
     [switch]$NonInteractive
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
 $root = Get-KitRoot
+
+function Test-ValidResidentialProxy {
+    param($ProxyItem)
+    if ($null -eq $ProxyItem) { return $false }
+    $server = ([string](Get-PropOrDefault $ProxyItem "server" "")).Trim()
+    $username = ([string](Get-PropOrDefault $ProxyItem "username" "")).Trim()
+    $password = ([string](Get-PropOrDefault $ProxyItem "password" "")).Trim()
+    if (-not $server -or -not $username -or -not $password) { return $false }
+    # RFC 5737 文档测试网段视为占位地址
+    if ($server -match '^(203\.0\.113|198\.51\.100|192\.0\.2)\.') { return $false }
+    if ($username -match '^(YOUR_|这里填)' -or $password -match '^(YOUR_|这里填)') { return $false }
+    $portRaw = Get-PropOrDefault $ProxyItem "port" 0
+    if ("$portRaw" -notmatch '^\d+$') { return $false }
+    $portNum = [int]$portRaw
+    if ($portNum -lt 1 -or $portNum -gt 65535) { return $false }
+    return $true
+}
 
 if ($SkipIfConfigured -and -not $DryRun -and (Test-FlClashConfigured)) {
     Write-Ok "检测到本机已存在 FlClash 配置（$env:APPDATA\com.follow\clash），跳过重复配置；如需覆盖更新请选菜单 [5]。"
@@ -20,8 +37,8 @@ if (-not (Test-Path $tplPath)) {
     throw "未找到模板文件：$tplPath"
 }
 
-# 允许无静态 IP 模式下在没有 config.local.json 时回退到 config.example.json
-$allowExample = [bool]$DryRun -or ($IpMode -eq "subscription")
+# 允许无静态 IP 模式（follow / subscription）在没有 config.local.json 时回退到 config.example.json
+$allowExample = [bool]$DryRun -or ($IpMode -in @("follow", "subscription"))
 if (-not $allowExample -and -not $ConfigPath -and -not (Test-Path (Join-Path $root "config.local.json"))) {
     if (-not $NonInteractive -and -not [Console]::IsInputRedirected) {
         $allowExample = $true
@@ -29,10 +46,15 @@ if (-not $allowExample -and -not $ConfigPath -and -not (Test-Path (Join-Path $ro
 }
 $config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample:$allowExample
 
-$enabledProxies = @($config.residentialProxies | Where-Object { (Get-PropOrDefault $_ "enabled" $true) -ne $false })
-$configIpMode = [string](Get-PropOrDefault $config.flclash "ipMode" "auto")
-if ($configIpMode -cnotin @("auto", "static", "subscription")) {
-    throw "不支持的 flclash.ipMode：$configIpMode（仅支持 auto / static / subscription）"
+$flclashCfg = Get-PropOrDefault $config "flclash" $null
+$proxyCfg = Get-PropOrDefault $config "proxy" $null
+$rawResidential = Get-PropOrDefault $config "residentialProxies" @()
+$enabledProxies = @($rawResidential | Where-Object { $_ -and ((Get-PropOrDefault $_ "enabled" $true) -ne $false) })
+$validEnabledProxies = @($enabledProxies | Where-Object { Test-ValidResidentialProxy $_ })
+
+$configIpMode = [string](Get-PropOrDefault $flclashCfg "ipMode" "auto")
+if ($configIpMode -cnotin @("auto", "follow", "subscription", "static")) {
+    throw "不支持的 flclash.ipMode：$configIpMode（仅支持 auto / follow / subscription / static）"
 }
 
 $chosenMode = $IpMode
@@ -40,12 +62,14 @@ if (-not $chosenMode) {
     if (-not $DryRun -and -not $NonInteractive -and -not $NoClipboard -and -not [Console]::IsInputRedirected) {
         Write-Host ""
         Write-Host "请选择 FlClash 出口模式：" -ForegroundColor Cyan
-        Write-Host "  [1] 无静态 IP（纯机场 / 单跳 VPS，在 FlClash 中自由选择任意节点）"
-        Write-Host "  [2] 有静态住宅 IP（机场中转 + 静态住宅 IP 链式落地）"
-        $pick = Read-Host "请输入 1 / 2（直接回车则按配置 ipMode=$configIpMode 自动决定）"
+        Write-Host "  [1] 跟随当前机场节点（follow：使用 FlClash 当前选择的节点，无需额外配置）"
+        Write-Host "  [2] AI 独立选择节点（subscription，推荐：在「AI专属出口」组自选节点）"
+        Write-Host "  [3] 静态住宅 IP（static：机场中转 + 住宅代理链式落地，需住宅代理账密）"
+        $pick = Read-Host "请输入 1 / 2 / 3（直接回车则按配置 ipMode=$configIpMode 决定）"
         switch ($pick.Trim()) {
-            "1" { $chosenMode = "subscription" }
-            "2" { $chosenMode = "static" }
+            "1" { $chosenMode = "follow" }
+            "2" { $chosenMode = "subscription" }
+            "3" { $chosenMode = "static" }
             default { $chosenMode = $configIpMode }
         }
     } else {
@@ -55,8 +79,7 @@ if (-not $chosenMode) {
 
 $usingExample = (-not $ConfigPath) -and (-not (Test-Path (Join-Path $root "config.local.json")))
 $effectiveMode = if ($chosenMode -eq "auto") {
-    if ($usingExample -and -not $DryRun) { "subscription" }
-    elseif ($enabledProxies.Count -gt 0) { "static" }
+    if (-not $usingExample -and $validEnabledProxies.Count -gt 0) { "static" }
     else { "subscription" }
 } else {
     $chosenMode
@@ -68,22 +91,30 @@ $proxyNames = New-Object System.Collections.Generic.List[string]
 
 if ($hasResidential) {
     if ($enabledProxies.Count -eq 0) {
-        throw "当前选择了「有静态住宅 IP」模式，但 config 中没有启用的 residentialProxies 节点。请先填入节点或改用 -IpMode subscription。"
+        throw "当前选择了「静态住宅 IP」模式，但 config 中没有启用的 residentialProxies 节点。请先填入节点或改用 -IpMode subscription / follow。"
     }
-    if (-not $DryRun -and -not $ConfigPath -and -not (Test-Path (Join-Path $root "config.local.json"))) {
-        throw "「有静态住宅 IP」模式需要私有配置 config.local.json，请先复制 config.example.json 为 config.local.json 并填入真实账号密码。"
+    if (-not $DryRun -and $usingExample) {
+        throw "「静态住宅 IP」模式需要私有配置 config.local.json，请先复制 config.example.json 为 config.local.json 并填入真实账号密码。"
     }
     foreach ($p in $enabledProxies) {
-        $nameJson = ConvertTo-JsString ([string]$p.name)
-        $typeJson = ConvertTo-JsString ([string]$p.type)
-        $serverJson = ConvertTo-JsString ([string]$p.server)
-        $userJson = ConvertTo-JsString ([string]$p.username)
-        $passJson = ConvertTo-JsString ([string]$p.password)
-        $udpStr = if ((Get-PropOrDefault $p "udp" $true) -eq $false) { "false" } else { "true" }
-        $portNum = [int]$p.port
-        if ($portNum -lt 1 -or $portNum -gt 65535) {
-            throw "静态住宅节点 $($p.name) 端口无效：$portNum"
+        $portRaw = Get-PropOrDefault $p "port" 0
+        if ("$portRaw" -notmatch '^\d+$') {
+            throw "静态住宅节点 $(Get-PropOrDefault $p 'name' '<未命名>') 端口无效：$portRaw"
         }
+        $portNum = [int]$portRaw
+        if ($portNum -lt 1 -or $portNum -gt 65535) {
+            throw "静态住宅节点 $(Get-PropOrDefault $p 'name' '<未命名>') 端口无效：$portNum"
+        }
+        if (-not $DryRun -and -not (Test-ValidResidentialProxy $p)) {
+            throw "静态住宅节点 $(Get-PropOrDefault $p 'name' '<未命名>') 包含占位地址或无效凭据，请填入真实服务器 IP/域名、账号和密码后再启用 static 模式。"
+        }
+
+        $nameJson = ConvertTo-JsString ([string](Get-PropOrDefault $p "name" "静态住宅节点"))
+        $typeJson = ConvertTo-JsString ([string](Get-PropOrDefault $p "type" "socks5"))
+        $serverJson = ConvertTo-JsString ([string](Get-PropOrDefault $p "server" ""))
+        $userJson = ConvertTo-JsString ([string](Get-PropOrDefault $p "username" ""))
+        $passJson = ConvertTo-JsString ([string](Get-PropOrDefault $p "password" ""))
+        $udpStr = if ((Get-PropOrDefault $p "udp" $true) -eq $false) { "false" } else { "true" }
 
         $proxyNames.Add($nameJson)
         $block = @"
@@ -100,22 +131,26 @@ if ($hasResidential) {
 "@
         $proxyBlocks.Add($block)
     }
-    Write-Info "FlClash 生成模式：有静态住宅 IP（链式节点数：$($enabledProxies.Count)，策略组：美国住宅出口）"
+    Write-Info "FlClash 生成模式：静态住宅 IP（链式节点数：$($enabledProxies.Count)，策略组：美国住宅出口）"
+} elseif ($effectiveMode -eq "follow") {
+    Write-Info "FlClash 生成模式：跟随当前机场节点（不注入 SOCKS5 节点，不新建额外策略组）"
 } else {
-    Write-Info "FlClash 生成模式：无静态 IP（纯机场 / 单跳 VPS，不注入 SOCKS5 节点，策略组：AI专属出口）"
+    Write-Info "FlClash 生成模式：AI 独立选择节点（不注入 SOCKS5 节点，策略组：AI专属出口）"
 }
 
-$candidates = @($config.flclash.airportGroupCandidates | Where-Object { $_ })
-if (-not $candidates.Count) { throw "缺少候选代理组" }
+$defaultCandidates = @("Proxy", "手动选择", "节点选择", "Select")
+$candidates = @(Get-PropOrDefault $flclashCfg "airportGroupCandidates" $defaultCandidates | Where-Object { $_ })
+if ($candidates.Count -eq 0) { $candidates = $defaultCandidates }
 $airportCandidatesJson = ConvertTo-Json -InputObject $candidates -Compress
-$fallback = Get-PropOrDefault $config.flclash "fallbackPolicy" "direct"
-if ($fallback -cnotin @("direct", "subscription", "residential", "reject")) { throw "不支持的 fallbackPolicy" }
+
+$fallback = [string](Get-PropOrDefault $flclashCfg "fallbackPolicy" "direct")
+if ($fallback -cnotin @("direct", "subscription", "residential", "reject")) { throw "不支持的 fallbackPolicy：$fallback" }
+
 $proxyNamesArray = "[" + ($proxyNames -join ", ") + "]"
 $proxiesBlockStr = ($proxyBlocks -join "`r`n")
-$hasResBool = if ($hasResidential) { "true" } else { "false" }
 
 $tpl = [System.IO.File]::ReadAllText($tplPath, [System.Text.Encoding]::UTF8)
-$tpl = $tpl.Replace("{{HAS_RESIDENTIAL_BOOL}}", $hasResBool)
+$tpl = $tpl.Replace("{{IP_MODE_JSON}}", (ConvertTo-JsString $effectiveMode))
 $tpl = $tpl.Replace("{{FALLBACK_JSON}}", (ConvertTo-JsString $fallback))
 $rendered = $tpl.Replace("{{AIRPORT_GROUPS_JSON}}", $airportCandidatesJson)
 $rendered = $rendered.Replace("{{PROXY_NAMES_ARRAY}}", $proxyNamesArray)
@@ -153,7 +188,7 @@ if ($hasResidential) {
 }
 
 # 安全追加 Windows WinINET ProxyOverride 内网排除域名
-$extras = @($config.proxy.winInetBypassExtra | Where-Object { $_ })
+$extras = @(Get-PropOrDefault $proxyCfg "winInetBypassExtra" @() | Where-Object { $_ })
 if ($extras.Count -gt 0) {
     $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
     $inetProps = Get-ItemProperty -Path $regPath -ErrorAction Stop
@@ -185,7 +220,7 @@ if ($extras.Count -gt 0) {
 }
 
 # 可选：通过 flclash:// 协议导入订阅
-$subs = @($config.flclash.subscriptionUrls | Where-Object { $_ })
+$subs = @(Get-PropOrDefault $flclashCfg "subscriptionUrls" @() | Where-Object { $_ })
 if ($subs.Count -gt 0) {
     $ans = Read-Host "检测到 $($subs.Count) 条订阅链接，是否唤起 FlClash 导入？(y/N)"
     if ($ans -match "^[yY]$") {
@@ -206,11 +241,17 @@ if ($subs.Count -gt 0) {
 Write-Host ""
 Write-Host "下一步（只需 10 秒手动确认）：" -ForegroundColor Yellow
 Write-Host "  1. 打开 FlClash → 工具 → 脚本 → 代理配置 → 粘贴保存"
-if (-not $hasResidential) {
-    Write-Host "  2. 在 FlClash「代理」页的「AI专属出口」组里，自由选择一个稳定节点（如美国/日本/单跳 VPS）"
-} else {
+if ($effectiveMode -eq "static") {
     Write-Host "  2. 在 FlClash「代理」页的「美国住宅出口」组里，确认已选中你的主力静态住宅 IP"
+} elseif ($effectiveMode -eq "follow") {
+    Write-Host "  2. 直接在 FlClash 当前机场策略组里选择节点，AI 与 Firefox 会自动跟随"
+} else {
+    Write-Host "  2. 在 FlClash「代理」页的「AI专属出口」组里，自由选择一个稳定节点（如美国/日本/单跳 VPS）"
 }
 Write-Host "  3. 仪表盘确认：出站模式「规则」、系统代理「开启」、虚拟网卡「关闭」"
-Write-Host "  4. 在 FlClash 设置「排除域名」中确保包含：$($extras -join ', ')"
+if ($extras.Count -gt 0) {
+    Write-Host "  4. 在 FlClash 设置「排除域名」中确保包含：$($extras -join ', ')"
+} else {
+    Write-Host "  4. 如需排除公司内网域名，可在 FlClash 设置「排除域名」中按需添加"
+}
 Write-Host "  5. 仪表盘点一次「暂停 → 启动」生效"
