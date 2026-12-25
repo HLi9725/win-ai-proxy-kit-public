@@ -93,6 +93,22 @@ function Test-WinInetStep {
     }
 }
 
+function Test-WinHttpStep {
+    $conn = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections" -Name WinHttpSettings -ErrorAction SilentlyContinue
+    $rawBytes = if ($conn) { [byte[]](Get-PropOrDefault $conn "WinHttpSettings" $null) } else { $null }
+    $winHttpProxy = Get-WinHttpProxyString -Bytes $rawBytes
+    if (-not $winHttpProxy) {
+        Report-Ok "Windows 服务层代理（WinHTTP）为直连，无残留"
+        return
+    }
+    $endpoints = @($winHttpProxy -split ';' | ForEach-Object { ($_.Trim() -replace '^\w+=','' -replace '^https?://','').TrimEnd('/') })
+    if ($endpoints -contains "$proxyHost`:$proxyPort") {
+        Report-Warn "检测到 Windows 服务层代理（WinHTTP）仍指向 $proxyHost`:$proxyPort，可能导致公司 VPN（如 FortiClient）及系统服务断连或卡死。请以管理员身份运行：netsh winhttp reset proxy"
+    } else {
+        Report-Warn "检测到 Windows 服务层代理（WinHTTP）已配置其他代理，请核对原有企业网络策略（如需重置可管理员运行 netsh winhttp reset proxy）。"
+    }
+}
+
 function Test-GlobalEnvSummaryStep {
     $foundEnv = @()
     foreach ($scopeName in @("User", "Machine")) {
@@ -448,6 +464,7 @@ switch ($Scope) {
         Test-CodexCommandStep
         Test-PortStep
         Test-WinInetStep
+        Test-WinHttpStep
         Test-GlobalEnvSummaryStep
         Show-RouteCheckHint
         Test-AiProcessLeaksStep
@@ -461,6 +478,7 @@ switch ($Scope) {
         Test-FlClashOverrideStep
         Test-PortStep
         Test-WinInetStep
+        Test-WinHttpStep
         Show-RouteCheckHint
         Test-AiBrowserLeaksStep
     }
@@ -468,12 +486,14 @@ switch ($Scope) {
         Test-GlobalEnvExactStep
         Test-PortStep
         Test-WinInetStep
+        Test-WinHttpStep
         Show-RouteCheckHint
         Test-AiProcessLeaksStep
     }
     "launchers" {
         Test-PortStep
         Test-WinInetStep
+        Test-WinHttpStep
         Test-GlobalEnvSummaryStep
         Test-MutualExclusionNoGlobalEnvStep
         Test-LaunchersStep
@@ -483,6 +503,7 @@ switch ($Scope) {
         Test-ProxifierStep
         Test-PortStep
         Test-WinInetStep
+        Test-WinHttpStep
     }
     "firefox" {
         Test-FirefoxWebRtcStep -Strict

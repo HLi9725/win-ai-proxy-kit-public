@@ -223,3 +223,14 @@ try {
     [IO.File]::Delete("$tmpRoot\npm\codex.cmd")
 } finally { $env:PATH = $oldPath }
 [IO.File]::Delete($cmdFile)
+
+# WinHTTP binary settings parser tests (direct, FlClash residue, scheme-prefixed, malformed)
+$whDirect = [byte[]]@(0x28,0,0,0, 0,0,0,0, 0x01,0,0,0, 0,0,0,0, 0,0,0,0)
+Assert-Check ((Get-WinHttpProxyString -Bytes $whDirect) -eq '') 'WinHTTP direct settings parsed as empty'
+$whStr = [Text.Encoding]::ASCII.GetBytes('127.0.0.1:7890')
+$whSet = [byte[]](@(0x28,0,0,0, 0,0,0,0, 0x03,0,0,0) + [BitConverter]::GetBytes([int]$whStr.Length) + $whStr)
+Assert-Check ((Get-WinHttpProxyString -Bytes $whSet) -ceq '127.0.0.1:7890') 'WinHTTP FlClash residue detected'
+$whMultiStr = [Text.Encoding]::ASCII.GetBytes('http=127.0.0.1:7890;https=127.0.0.1:7890')
+$whMulti = [byte[]](@(0x28,0,0,0, 0,0,0,0, 0x02,0,0,0) + [BitConverter]::GetBytes([int]$whMultiStr.Length) + $whMultiStr)
+Assert-Check ((Get-WinHttpProxyString -Bytes $whMulti) -ceq 'http=127.0.0.1:7890;https=127.0.0.1:7890') 'WinHTTP scheme-prefixed proxy detected'
+Assert-Check ((Get-WinHttpProxyString -Bytes $null) -eq '' -and (Get-WinHttpProxyString -Bytes ([byte[]]@(1,2,3))) -eq '') 'WinHTTP null or short bytes handled safely'

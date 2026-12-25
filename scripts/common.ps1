@@ -281,3 +281,13 @@ exit /b %ERRORLEVEL%
 '@
     return $codexCmd
 }
+
+function Get-WinHttpProxyString {
+    param([byte[]]$Bytes)
+    if ($null -eq $Bytes -or $Bytes.Length -lt 16) { return "" }
+    $flags = [BitConverter]::ToInt32($Bytes, 8)
+    if (($flags -band 0x02) -eq 0) { return "" }
+    $len = [BitConverter]::ToInt32($Bytes, 12)
+    if ($len -le 0 -or (16 + $len) -gt $Bytes.Length) { return "" }
+    return [Text.Encoding]::ASCII.GetString($Bytes, 16, $len).Trim()
+}
