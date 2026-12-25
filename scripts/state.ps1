@@ -87,7 +87,10 @@ function Invoke-KitChange($Kind, $Target, [scriptblock]$Change) {
     $before = Get-ManagedValue $Kind $Target
     if ([IO.File]::Exists($path)) {
         $record = Read-KitRecord $path
-        if ($record.pending -or $record.after -cne $before) { throw "检测到外部修改或未完成写入，已保留：$Target" }
+        $returnedToOriginal = (-not $record.pending) -and ($record.original -ceq $before)
+        if ($record.pending -or ((-not $returnedToOriginal) -and ($record.after -cne $before))) {
+            throw "检测到外部修改或未完成写入，已保留：$Target"
+        }
     } else {
         $record = [pscustomobject]@{ kind=$Kind; target=$Target; original=$before; after=$before; pending=$false }
     }

@@ -42,6 +42,7 @@ Set-Content "$dir\05-doctor.ps1" $doctorSrc -Encoding UTF8
 . "$dir\common.ps1"
 $configFile = "$tmpRoot\config.local.json"
 $cfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$cfg.flclash.advancedRouting = $true
 $cfg.flclash.subscriptionUrls = @()
 $cfg.flclash.airportGroupCandidates = @('test')
 $cfg.residentialProxies[0].server = '198.18.0.10'
@@ -53,7 +54,40 @@ $cfg | ConvertTo-Json -Depth 10 | Set-Content $configFile -Encoding UTF8
 & "$dir\02-flclash.ps1" -DryRun
 & "$dir\03-mode-proxifier.ps1" -DryRun
 Assert-Check (!(Test-Path "$tmpRoot\output")) 'dry run no output'
+# First simulate a clean machine upgrading from global mode. All Windows adapters
+# are fake, and the Node probe intercepts socket creation before DNS or TCP.
+$fake.Remove('HTTP_PROXY')
+& "$dir\03-mode-global-env.ps1" -Apply -SkipVerify
+& "$dir\03-mode-launchers.ps1" -SkipVerify
+foreach ($key in $script:ProxyEnvKeys) {
+    if ($null -ne $fake[$key]) { throw "global setting survived: $key" }
+}
+$probeEnv = $fake | ConvertTo-Json -Compress
+$probe = @'
+const assert = require("assert");
+const http = require("http");
+const net = require("net");
+const seen = [];
+net.Socket.prototype.connect = function (...args) {
+  const options = Array.isArray(args[0]) ? args[0][0] : args[0];
+  seen.push([options.host, Number(options.port)]);
+  process.nextTick(() => this.destroy(new Error("OFFLINE")));
+  return this;
+};
+const agent = new http.Agent({proxyEnv: simulatedEnv});
+for (const host of ["workbuddy.cn", "api.deepseek.com", "new-login.unknown.test"]) {
+  http.get("http://" + host, {agent}).on("error", () => {});
+  assert.deepStrictEqual(seen.at(-1), [host, 80]);
+}
+'@
+("const simulatedEnv = $probeEnv;" + $probe) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'closed FlClash after migration: WorkBuddy, DeepSeek and unknown login host bypass proxy'
+$codexText = [IO.File]::ReadAllText("$tmpRoot\GrokBotLauncher\codex-proxy.cmd")
+Assert-Check ($codexText -match 'setlocal' -and $codexText -match 'HTTPS_PROXY=http://127.0.0.1:7890' -and $codexText -match 'codex.exe %\*' -and $codexText -notmatch 'claude') 'Codex command uses local proxy environment only'
+Restore-KitChanges
+$fake.HTTP_PROXY = 'original'
 $globalLog = & "$dir\03-mode-global-env.ps1" -Apply *>&1 | Out-String
+Assert-Check ($fake.ProxyOverride -match 'workbuddy.cn') 'global mode appends bypass'
 Assert-Check ($globalLog -match '5 个 User 级全局代理环境变量均已按配置写入') 'global-env auto-verify passes'
 & "$dir\03-mode-global-env.ps1" -Apply
 Assert-Check ($fake.HTTP_PROXY -eq 'http://127.0.0.1:7890') 'global mode'
@@ -109,7 +143,7 @@ assert(c.rules.some(r=>r.includes('Claude.exe,美国住宅出口')));
 "@) | node -
     Assert-Check ($LASTEXITCODE -eq 0) "routing $policy"
 }
-Assert-Check ($fake.ProxyOverride -ne 'internal') 'registry append'
+Assert-Check ($fake.ProxyOverride -eq 'internal') 'default mode restores registry and rendering leaves it unchanged'
 [IO.File]::AppendAllText($PROFILE, '# user change')
 Restore-KitChanges
 Assert-Check ($fake.ProxyOverride -eq 'internal' -and [IO.File]::ReadAllText($settings) -ceq $original -and [IO.File]::ReadAllText($ff) -ceq $initial) 'restore original files and registry'
@@ -151,6 +185,8 @@ Assert-Check (!(Test-Path "$tmpRoot\output\flclash-override.js.dpapi")) 'SkipIfC
 $subCfgFile = "$tmpRoot\sub-config.json"
 $subCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $subCfg.flclash.airportGroupCandidates = @('test')
+$subCfg.flclash.advancedRouting = $true
+$subCfg.flclash.aiBrowsers = @('firefox')
 $subCfg.flclash.ipMode = 'auto'
 $subCfg.flclash.fallbackPolicy = 'direct'
 $subCfg.residentialProxies[0].server = '198.18.0.10'
@@ -179,7 +215,7 @@ assert.equal(c.rules[c.rules.length-1], 'MATCH,DIRECT');
 const c2=main({'proxy-groups':[{name:'AutoFast',type:'url-test'},{name:'My VPN',type:'select',proxies:['US-01']}],proxies:[{name:'US-01',type:'ss'}]});
 assert.equal(c2['proxy-groups'][0].name, 'AI专属出口');
 assert.equal(c2['proxy-groups'][0].proxies[0], 'My VPN');
-assert(c2.rules.some(r=>r.includes('github.com,My VPN')));
+assert(!c2.rules.some(r=>r.includes('github.com,')));
 
 // (b) Zero proxy-groups + standalone nodes + info nodes filtered
 const c3=main({proxies:[{name:'剩余流量：100GB'},{name:'套餐到期：2027-01-01'},{name:'Website: example.com'},{name:'HK-01'},{name:'US-01'}]});
@@ -218,7 +254,7 @@ const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],p
 assert(!c['proxy-groups'].some(g=>g.name==='AI专属出口' || g.name==='美国住宅出口'));
 assert(c.rules.some(r=>r.includes('Claude.exe,My VPN')));
 assert(c.rules.some(r=>r.includes('firefox.exe,My VPN')));
-assert(c.rules.some(r=>r.includes('github.com,My VPN')));
+assert(!c.rules.some(r=>r.includes('github.com,')));
 assert.equal(c.rules[c.rules.length-1], 'MATCH,DIRECT');
 '@) | node -
 Assert-Check ($LASTEXITCODE -eq 0) 'follow mode routing without extra group'
@@ -308,7 +344,7 @@ $domStaticRejected = $false
 try { & "$dir\02-flclash.ps1" -ConfigPath $domPhFile -IpMode static -NoClipboard -NonInteractive } catch { $domStaticRejected = $true }
 Assert-Check $domStaticRejected 'explicit static mode rejects example.com placeholder host'
 
-# (l) Default fallbackPolicy when omitted is 'subscription' and default aiBrowsers is ['firefox.exe']
+# (l) Default policy only routes named AI clients and domains
 $defCfg = [ordered]@{
     proxy = [ordered]@{ host='127.0.0.1'; port=7890; bypassDomains=@('localhost') }
     flclash = [ordered]@{ ipMode='subscription' }
@@ -321,21 +357,22 @@ $OutputEncoding = [Text.UTF8Encoding]::new($false)
 ($defJs + "`n" + @'
 const assert=require('assert');
 const c1=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}],rules:['DOMAIN-SUFFIX,youtube.com,My VPN','MATCH,DIRECT']});
-assert(c1.rules.includes('DOMAIN-SUFFIX,youtube.com,My VPN'));
-assert(c1.rules.includes('DOMAIN-SUFFIX,ping0.cc,AI专属出口'));
-assert(c1.rules.includes('PROCESS-NAME,firefox.exe,AI专属出口'));
+assert(!c1.rules.includes('DOMAIN-SUFFIX,youtube.com,My VPN'));
+assert(!c1.rules.includes('DOMAIN-SUFFIX,ping0.cc,AI专属出口'));
+assert(!c1.rules.includes('PROCESS-NAME,firefox.exe,AI专属出口'));
 assert(!c1.rules.some(r=>r.includes('chrome.exe') || r.includes('msedge.exe')));
 assert.equal(c1.rules[c1.rules.length-1], 'MATCH,DIRECT');
 
-// No MATCH in original subscription -> appends MATCH,<proxy> (not AI专属出口)
+// No MATCH in original subscription -> direct
 const c2=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}],rules:['DOMAIN-SUFFIX,youtube.com,My VPN']});
-assert.equal(c2.rules[c2.rules.length-1], 'MATCH,My VPN');
+assert.equal(c2.rules[c2.rules.length-1], 'MATCH,DIRECT');
 '@) | node -
-Assert-Check ($LASTEXITCODE -eq 0) 'default fallbackPolicy=subscription preserves airport rules and ping0.cc + firefox.exe'
+Assert-Check ($LASTEXITCODE -eq 0) 'default direct ignores inherited routes, test sites and Firefox'
 Restore-KitChanges
 
 # (m) Static mode + fallbackPolicy=subscription with NO MATCH rule -> MATCH,<proxy> (never leaks to residential)
 $stNoMatchCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$stNoMatchCfg.flclash.advancedRouting = $true
 $stNoMatchCfg.flclash.fallbackPolicy = 'subscription'
 $stNoMatchCfg.flclash.airportGroupCandidates = @('My VPN')
 $stNoMatchCfg.residentialProxies[0].server = '198.18.0.10'
@@ -351,7 +388,7 @@ $stNoMatchJs = Unprotect-KitText ([IO.File]::ReadAllText("$tmpRoot\output\flclas
 const assert=require('assert');
 const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}],rules:['DOMAIN-SUFFIX,youtube.com,My VPN']});
 assert.equal(c.rules[c.rules.length-1], 'MATCH,My VPN');
-assert(c.rules.includes('DOMAIN-SUFFIX,ping0.cc,美国住宅出口'));
+assert(!c.rules.includes('DOMAIN-SUFFIX,ping0.cc,美国住宅出口'));
 '@) | node -
 Assert-Check ($LASTEXITCODE -eq 0) 'static mode subscription fallback with no MATCH uses base proxy group'
 Restore-KitChanges
@@ -376,7 +413,7 @@ $noneJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
 const assert=require('assert');
 const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],proxies:[{name:'HK-01'}]});
 assert(!c.rules.some(r=>/PROCESS-NAME,(firefox|chrome|msedge|iexplore)\.exe/.test(r)));
-assert(c.rules.includes('DOMAIN-SUFFIX,ping0.cc,AI专属出口'));
+assert(!c.rules.includes('DOMAIN-SUFFIX,ping0.cc,AI专属出口'));
 assert(c.rules.includes('DOMAIN-SUFFIX,claude.ai,AI专属出口'));
 '@) | node -
 Assert-Check ($LASTEXITCODE -eq 0) 'AiBrowsers none emits zero browser process rules'
@@ -564,9 +601,9 @@ $mixStaticRejected = $false
 try { & "$dir\02-flclash.ps1" -ConfigPath $mixFile -IpMode static -NoClipboard -NonInteractive } catch { $mixStaticRejected = $true }
 Assert-Check $mixStaticRejected 'BUG-04 explicit static rejects mixed invalid residential proxy'
 
-# (BUG-05) Doctor warns when Windows system proxy is disabled / not pointing to FlClash port
+# (BUG-05) Disabled Windows proxy is expected in isolated mode
 $docSysProxyLog = & "$dir\05-doctor.ps1" -ConfigPath $defFile *>&1 | Out-String
-Assert-Check ($docSysProxyLog -match 'Windows 系统代理未启用或未指向') 'BUG-05 doctor warns when system proxy disabled'
+Assert-Check ($docSysProxyLog -match 'Windows 手动系统代理未开启') 'doctor accepts disabled system proxy in isolated mode'
 
 # (BUG-06) Mutually exclusive 'chrome,none' throws conflict error
 $conflictRejected = $false
@@ -580,12 +617,14 @@ Assert-Check ($docFcMissing -match '未检测到生成的覆写脚本') 'doctor 
 $docFcOk = & "$dir\05-doctor.ps1" -ConfigPath $defFile -Scope flclash *>&1 | Out-String
 Assert-Check ($docFcOk -match 'FlClash 覆写脚本已生成') 'doctor Scope=flclash confirms generated override file'
 Restore-KitChanges
-$ppxTpl = [IO.File]::ReadAllText("$tmpRoot\templates\proxifier-profile.ppx.tpl", [Text.Encoding]::UTF8)
-$ppxRendered = $ppxTpl.Replace('{{PROXY_HOST}}','127.0.0.1').Replace('{{PROXY_PORT}}','7890').Replace('{{BYPASS_HOSTS}}','localhost')
-Write-Utf8NoBom "$tmpRoot\output\FlClash-AI.ppx" $ppxRendered
+& "$dir\03-mode-proxifier.ps1" -ConfigPath $defFile -RenderOnly
+[xml]$ppxDoc = [IO.File]::ReadAllText("$tmpRoot\output\FlClash-AI.ppx")
+$rules = @($ppxDoc.ProxifierProfile.RuleList.Rule)
+$apps = @($rules[-2].Applications -split ';\s*')
+Assert-Check ($apps -contains 'Claude.exe' -and $apps -notcontains 'node.exe' -and $apps -notcontains 'language_server.exe' -and $rules[-1].Action.type -eq 'Direct' -and $rules[1].Applications -match 'WorkBuddy' -and $rules[1].Action.type -eq 'Direct') 'Proxifier defaults direct and excludes shared runtimes'
 $docPpx = & "$dir\05-doctor.ps1" -ConfigPath $defFile -Scope proxifier *>&1 | Out-String
 Assert-Check ($docPpx -match '首条为 FlClash Anti-Loop') 'doctor Scope=proxifier validates XML and anti-loop rule'
-Remove-Item "$tmpRoot\output\FlClash-AI.ppx" -Force -ErrorAction SilentlyContinue
+Restore-KitChanges
 $docInit = & "$dir\05-doctor.ps1" -ConfigPath $defFile -Scope init *>&1 | Out-String
 Assert-Check ($docInit -match '环境初始化结果自动校验') 'doctor Scope=init runs cleanly under StrictMode'
 
@@ -666,7 +705,7 @@ const c=main({'proxy-groups':[{name:'My VPN',type:'select',proxies:['HK-01']}],p
 const wbIdx=c.rules.indexOf('PROCESS-NAME,WorkBuddy.exe,DIRECT');
 const nodeIdx=c.rules.findIndex(r=>r.startsWith('PROCESS-NAME,node.exe,'));
 const oaiIdx=c.rules.findIndex(r=>r.startsWith('DOMAIN-SUFFIX,openai.com,'));
-assert(wbIdx >= 0 && wbIdx < nodeIdx && wbIdx < oaiIdx);
+assert(wbIdx >= 0 && nodeIdx === -1 && wbIdx < oaiIdx);
 for (const r of [
   'PROCESS-NAME,CodeBuddy.exe,DIRECT',
   'DOMAIN-SUFFIX,workbuddy.cn,DIRECT',
@@ -715,6 +754,45 @@ $staleLog = & "$dir\05-doctor.ps1" -ConfigPath $defFile *>&1 | Out-String
 function Get-ItemProperty { [pscustomobject]@{ProxyOverride=$fake.ProxyOverride;ProxyServer='private-marker'} }
 if ($null -eq $prevFakeHttp) { $fake.Remove('HTTP_PROXY') } else { $fake['HTTP_PROXY'] = $prevFakeHttp }
 Assert-Check (($staleLog -match 'FlClash 未运行但 Windows 系统代理仍指向') -and ($staleLog -match 'FlClash 未运行但存在指向 http://127.0.0.1:7890 的全局代理环境变量')) 'doctor warns on stale system proxy and global env while FlClash is closed'
+
+# Simulate an old installation whose subscription proxies everything.
+$oldCfg = [ordered]@{proxy=@{host='127.0.0.1';port=7890};flclash=@{ipMode='subscription';fallbackPolicy='subscription';aiBrowsers=@('firefox')}}
+$legacyPath = Join-Path $tmpRoot 'legacy-routing.json'
+$oldCfg | ConvertTo-Json -Depth 6 | Set-Content $legacyPath -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $legacyPath -NoClipboard -NonInteractive -SkipVerify
+$pacText = [IO.File]::ReadAllText("$tmpRoot\output\ai-only.pac")
+$scriptText = [IO.File]::ReadAllText($subOut)
+($pacText + "`n" + $scriptText + "`n" + @'
+const assert = require('assert');
+const c=main({proxies:[{name:'US'}],rules:['DOMAIN-SUFFIX,cn,US','MATCH,US']});
+assert.equal(c.rules.at(-1),'MATCH,DIRECT');
+assert(!c.rules.some(r=>/,(node\.exe|firefox\.exe|git\.exe|google\.com|facebook\.com|github\.com|cn),/.test(r)));
+assert(c.rules.includes('PROCESS-NAME,WorkBuddy.exe,DIRECT'));
+assert(c.rules.includes('DOMAIN-SUFFIX,openai.com,AI专属出口'));
+for (const host of ['workbuddy.cn','auth.workbuddy.cn','unknown-login.test','api.deepseek.com','openai.com.evil.test','notopenai.com','github.com','google.com'])
+  assert.equal(FindProxyForURL('',host),'DIRECT');
+for (const host of ['OPENAI.COM.','api.openai.com','claude.ai','gemini.google.com'])
+  assert.equal(FindProxyForURL('',host),'PROXY 127.0.0.1:7890');
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'legacy config defaults to direct and PAC matches only AI domain boundaries'
+Assert-Check ($fake.ProxyOverride -eq 'internal') 'ordinary rendering does not change system bypass'
+$fake.ProxyOverride = '*.workbuddy.cn.other.test'
+function Get-ItemProperty { [pscustomobject]@{ProxyEnable=1;ProxyOverride=$fake.ProxyOverride;ProxyServer='127.0.0.1:7890'} }
+$check = & "$dir\05-doctor.ps1" -Scope launchers -ConfigPath $legacyPath *>&1 | Out-String
+Assert-Check ($check -match '缺少以下绕过域名.*workbuddy\.cn' -and $check -match 'FlClash 未运行但 Windows 系统代理仍指向') 'offline stale proxy and exact bypass detection'
+Restore-KitChanges
+
+# (ZIP re-extract / deleted output recovery vs real external modification guard)
+& "$dir\02-flclash.ps1" -ConfigPath $legacyPath -NoClipboard -NonInteractive -SkipVerify
+Remove-Item "$tmpRoot\output\flclash-override.js" -Force
+Remove-Item "$tmpRoot\output\ai-only.pac" -Force
+& "$dir\02-flclash.ps1" -ConfigPath $legacyPath -NoClipboard -NonInteractive -SkipVerify
+Assert-Check ((Test-Path "$tmpRoot\output\flclash-override.js") -and (Test-Path "$tmpRoot\output\ai-only.pac")) 'deleted generated files regenerate cleanly without false conflict'
+[IO.File]::AppendAllText("$tmpRoot\output\flclash-override.js", "`r`n// user edit")
+$extEditBlocked = $false
+try { & "$dir\02-flclash.ps1" -ConfigPath $legacyPath -NoClipboard -NonInteractive -SkipVerify } catch { $extEditBlocked = $true }
+Assert-Check ($extEditBlocked -and ([IO.File]::ReadAllText("$tmpRoot\output\flclash-override.js") -match 'user edit')) 'external modification still blocked and preserved'
+Restore-KitChanges
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

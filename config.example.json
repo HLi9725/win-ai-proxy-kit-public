@@ -18,10 +18,9 @@
     "githubMirror": "",
     "subscriptionUrls": [],
     "ipMode": "auto",
-    "fallbackPolicy": "subscription",
-    "aiBrowsers": [
-      "firefox"
-    ],
+    "advancedRouting": false,
+    "fallbackPolicy": "direct",
+    "aiBrowsers": [],
     "airportGroupCandidates": [
       "Proxy",
       "手动选择",

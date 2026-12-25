@@ -315,100 +315,10 @@ const main = (config) => {
       ? domesticAiDomains.map((d) => `DOMAIN-SUFFIX,${d},DIRECT`)
       : []),
 
-    // Codex / ChatGPT / OpenAI
-    `PROCESS-NAME,ChatGPT.exe,${aiTarget}`,
-    `PROCESS-NAME,codex.exe,${aiTarget}`,
-    `PROCESS-NAME,codex-code-mode-host.exe,${aiTarget}`,
-    `DOMAIN-SUFFIX,chatgpt.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,openai.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,oaistatic.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,oaiusercontent.com,${aiTarget}`,
-
-    // Antigravity / Gemini / Google Cloud SDK
-    `PROCESS-NAME,Antigravity.exe,${aiTarget}`,
-    `PROCESS-NAME,Antigravity IDE.exe,${aiTarget}`,
-    `PROCESS-NAME,language_server.exe,${aiTarget}`,
-    `PROCESS-NAME,agy-node.exe,${aiTarget}`,
-    `PROCESS-NAME,agy.exe,${aiTarget}`,
-    `DOMAIN-SUFFIX,google.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,googleapis.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,gstatic.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,googleusercontent.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,antigravity-unleash.goog,${aiTarget}`,
-    `DOMAIN-SUFFIX,run.app,${aiTarget}`,
-    `DOMAIN-SUFFIX,gcr.io,${aiTarget}`,
-    `DOMAIN-SUFFIX,pkg.dev,${aiTarget}`,
-    `DOMAIN-SUFFIX,gemini.google.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,aistudio.google.com,${aiTarget}`,
-
-    // 专用浏览器（全流量走指定 AI 出口，不漏子域名；可在配置或菜单 [2] 中自选）
-    ...(Array.isArray(aiBrowserProcesses)
-      ? aiBrowserProcesses.map((proc) => `PROCESS-NAME,${proc},${aiTarget}`)
-      : []),
-
-    // Git / GitHub（大流量，走普通高速节点）
-    `PROCESS-NAME,git.exe,${proxy}`,
-    `PROCESS-NAME,git-remote-https.exe,${proxy}`,
-    `DOMAIN-SUFFIX,github.com,${proxy}`,
-    `DOMAIN-SUFFIX,githubusercontent.com,${proxy}`,
-    `DOMAIN-SUFFIX,githubassets.com,${proxy}`,
-    `DOMAIN-SUFFIX,github.io,${proxy}`,
-    `DOMAIN-SUFFIX,githubapp.com,${proxy}`,
-    `DOMAIN-SUFFIX,github.dev,${proxy}`,
-    `DOMAIN-SUFFIX,githubstatus.com,${proxy}`,
-    `DOMAIN-SUFFIX,githubcopilot.com,${proxy}`,
-
-    // Cursor
-    `PROCESS-NAME,Cursor.exe,${aiTarget}`,
-    `PROCESS-NAME,cursor-agent.exe,${aiTarget}`,
-    `PROCESS-NAME,node.exe,${aiTarget}`,
-    `DOMAIN-SUFFIX,cursor.sh,${aiTarget}`,
-    `DOMAIN-SUFFIX,cursor.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,cursorapi.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,cursor-cdn.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,cursorvm.com,${aiTarget}`,
-
-    // Claude
-    `PROCESS-NAME,Claude.exe,${aiTarget}`,
-    `PROCESS-NAME,claude.exe,${aiTarget}`,
-    `PROCESS-NAME,claude-desktop.exe,${aiTarget}`,
-    `PROCESS-NAME,claude-ssh-proxy.exe,${aiTarget}`,
-    `DOMAIN-SUFFIX,claude.ai,${aiTarget}`,
-    `DOMAIN-SUFFIX,claude.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,claudeusercontent.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,anthropic.com,${aiTarget}`,
-
-    // Grok / Grok Bot / xAI 登录与 API
-    `PROCESS-NAME,Grok Bot.exe,${aiTarget}`,
-    `PROCESS-NAME,GrokBot.exe,${aiTarget}`,
-    `DOMAIN-SUFFIX,grok.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,x.ai,${aiTarget}`,
-
-    // Meta / Muse from Meta 登录与 API
-    `PROCESS-NAME,Muse.Root.exe,${aiTarget}`,
-    `PROCESS-NAME,Muse.ChromeHost.exe,${aiTarget}`,
-    `PROCESS-NAME,Muse.FileWorker.exe,${aiTarget}`,
-    `DOMAIN-SUFFIX,meta.ai,${aiTarget}`,
-    `DOMAIN-SUFFIX,meta.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,facebook.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,fb.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,fbcdn.net,${aiTarget}`,
-    `DOMAIN-SUFFIX,fbsbx.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,instagram.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,cdninstagram.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,whatsapp.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,whatsapp.net,${aiTarget}`,
-
-    // 公网 IP 检测（方便验证当前 AI 出口 IP）
-    `DOMAIN,ipwho.is,${aiTarget}`,
-    `DOMAIN,api.myip.com,${aiTarget}`,
-    `DOMAIN-SUFFIX,ipapi.co,${aiTarget}`,
-    `DOMAIN,ident.me,${aiTarget}`,
-    `DOMAIN,ip-api.com,${aiTarget}`,
-    `DOMAIN,api.ip.sb,${aiTarget}`,
-    `DOMAIN-SUFFIX,ipinfo.io,${aiTarget}`,
-    `DOMAIN-SUFFIX,ipify.org,${aiTarget}`,
-    `DOMAIN-SUFFIX,ping0.cc,${aiTarget}`,
+    // 只接管指定应用和 AI 服务域名，保留通用运行时的默认网络行为。
+    ...{{AI_PROCESSES}}.map((name) => "PROCESS-NAME," + name + "," + aiTarget),
+    ...{{AI_DOMAINS}}.map((name) => "DOMAIN-SUFFIX," + name + "," + aiTarget),
+    ...aiBrowserProcesses.map((name) => "PROCESS-NAME," + name + "," + aiTarget),
 
     ...inherited,
     ...(inherited.some((rule) => catchAll.test(rule)) ? [] : [lastRule]),

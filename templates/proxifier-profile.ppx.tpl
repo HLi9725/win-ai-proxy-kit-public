@@ -31,12 +31,17 @@
     </Rule>
     <Rule enabled="true">
       <Action type="Direct" />
+      <Applications>WorkBuddy.exe; CodeBuddy.exe; Doubao.exe; Yuanbao.exe</Applications>
+      <Name>Domestic AI Direct</Name>
+    </Rule>
+    <Rule enabled="true">
+      <Action type="Direct" />
       <Targets>{{BYPASS_HOSTS}}; 10.0.0.0-10.255.255.255; 172.16.0.0-172.31.255.255; 192.168.0.0-192.168.255.255</Targets>
       <Name>Local and Intranet</Name>
     </Rule>
     <Rule enabled="true">
       <Action type="Proxy">100</Action>
-      <Applications>Grok Bot.exe; GrokBot.exe; Cursor.exe; cursor-agent.exe; node.exe; Antigravity.exe; Antigravity IDE.exe; language_server.exe; agy-node.exe; agy.exe; Claude.exe; claude.exe; claude-desktop.exe; claude-ssh-proxy.exe; ChatGPT.exe; codex.exe; Muse.Root.exe; Muse.ChromeHost.exe; Muse.FileWorker.exe</Applications>
+      <Applications>{{AI_PROCESSES}}</Applications>
       <Name>AI Apps via FlClash</Name>
     </Rule>
     <Rule enabled="true">

@@ -26,12 +26,13 @@ while ($true) {
     Write-Host "==================================================" -ForegroundColor Cyan
     Write-Host "   Windows AI 代理环境一键部署与切换工具 v1.0" -ForegroundColor Cyan
     Write-Host "==================================================" -ForegroundColor Cyan
+    Write-Host " 默认方案：[2] 生成并绑定覆写 → [3] 按应用启动。关闭 FlClash 系统代理及 TUN。"
     Write-Host " [1] 环境初始化（装常用软件 + 配 Firefox 防泄露；已有 FlClash 自动跳过）"
     Write-Host " [2] 生成 / 更新 FlClash 覆写脚本（首次配置 / 选出口模式 / 改 IP）"
-    Write-Host " [3] 切换方案 -> 模式 1：独立代理启动器（推荐，零全局污染）"
-    Write-Host " [4] 切换方案 -> 模式 2：Windows 全局用户环境变量（免启动器）"
-    Write-Host " [5] 切换方案 -> 模式 3：Proxifier 透明代理（引导下载 + 生成 .ppx）"
-    Write-Host " [6] 一键环境体检（查出口 IP / 进程直连 / 防泄露）"
+    Write-Host " [3] 切换方案 -> 模式 1：默认直连，仅指定 AI 使用代理（推荐）"
+    Write-Host " [4] 切换方案 -> 模式 2：高级全局环境变量（关闭 FlClash 可能影响国内软件）"
+    Write-Host " [5] 切换方案 -> 模式 3：高级 Proxifier 指定应用代理（引导下载 + 生成 .ppx）"
+    Write-Host " [6] 一键环境体检（查代理残留 / 进程直连 / 防泄露）"
     Write-Host " [7] 一键回滚（按快照恢复，跳过冲突项）"
     Write-Host " [0] 退出"
     Write-Host ""

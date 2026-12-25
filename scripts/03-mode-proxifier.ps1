@@ -1,6 +1,7 @@
 ﻿param(
     [string]$ConfigPath = "",
     [switch]$DryRun,
+    [switch]$RenderOnly,
     [switch]$SkipVerify
 )
 
@@ -19,6 +20,7 @@ $escPort = [System.Security.SecurityElement]::Escape([string]$config.proxy.port)
 $escBypass = [System.Security.SecurityElement]::Escape($bypassHosts)
 
 $tpl = [System.IO.File]::ReadAllText($tplPath, [System.Text.Encoding]::UTF8)
+$tpl = $tpl.Replace('{{AI_PROCESSES}}', ((Get-AiTargets).processes -join '; '))
 $rendered = $tpl.Replace("{{PROXY_HOST}}", $escHost)
 $rendered = $rendered.Replace("{{PROXY_PORT}}", $escPort)
 $rendered = $rendered.Replace("{{BYPASS_HOSTS}}", $escBypass)
@@ -30,6 +32,8 @@ $outPath = Join-Path $outDir "FlClash-AI.ppx"
 if ($DryRun) { Write-Info "[DryRun] XML 校验通过，未写入文件"; return }
 Invoke-KitChange File $outPath { Write-Utf8NoBom -Path $outPath -Content $rendered }
 Write-Ok "已生成并校验 Proxifier 规则文件：$outPath"
+
+if ($RenderOnly) { return }
 
 # 互斥清理：避免模式 2（全局环境变量）与 Proxifier 同时生效
 Restore-ProxyEnv

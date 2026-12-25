@@ -182,15 +182,16 @@ if ($hasResidential) {
 }
 
 $hasAiBrowsersProp = ($null -ne $flclashCfg) -and ($null -ne $flclashCfg.PSObject.Properties["aiBrowsers"])
-$configBrowsersRaw = if ($hasAiBrowsersProp) { @($flclashCfg.aiBrowsers) } else { @("firefox") }
+$advanced = Test-AdvancedRouting $flclashCfg
+$configBrowsersRaw = if ($advanced -and $hasAiBrowsersProp) { @($flclashCfg.aiBrowsers) } else { @() }
 $aiBrowserProcesses = @()
 if ($AiBrowsers.Count -gt 0) {
     $aiBrowserProcesses = @(Resolve-AiBrowserProcesses -Items $AiBrowsers)
-} elseif (-not $DryRun -and -not $NonInteractive -and -not $NoClipboard -and -not [Console]::IsInputRedirected) {
+} elseif ($advanced -and -not $DryRun -and -not $NonInteractive -and -not $NoClipboard -and -not [Console]::IsInputRedirected) {
     while ($true) {
         Write-Host ""
         Write-Host "请选择全流量走 AI 出口的专用浏览器（可多选，逗号分隔，如 1,2）：" -ForegroundColor Cyan
-        Write-Host "  [1] Firefox (firefox.exe)（默认，初始化自动防 WebRTC 泄露）"
+        Write-Host "  [1] Firefox (firefox.exe)（仅限已接入 FlClash 的流量）"
         Write-Host "  [2] Chrome (chrome.exe)"
         Write-Host "  [3] Edge (msedge.exe)"
         Write-Host "  [4] 不指定专用浏览器（所有浏览器按域名分流 + 保留机场规则）"
@@ -223,12 +224,12 @@ if ($AiBrowsers.Count -gt 0) {
     $aiBrowserProcesses = @(Resolve-AiBrowserProcesses -Items $configBrowsersRaw)
 }
 if ($aiBrowserProcesses.Count -gt 0) {
-    Write-Info "AI 专用浏览器（全流量走 AI 出口）：$($aiBrowserProcesses -join ', ')"
+    Write-Info "高级设置：已进入 FlClash 的浏览器流量按进程分流：$($aiBrowserProcesses -join ', ')"
     if (($aiBrowserProcesses -contains "chrome.exe") -or ($aiBrowserProcesses -contains "msedge.exe")) {
         Write-Info "提示：Chrome / Edge 如需防 WebRTC 泄露，建议安装 WebRTC Control 等扩展。"
     }
 } else {
-    Write-Info "未指定 AI 专用浏览器（所有浏览器均按域名分流，其他流量走 fallbackPolicy）。"
+    Write-Info "未指定全进程代理的浏览器。需要网页分流时，可在浏览器内单独加载 PAC。"
 }
 
 $defaultCandidates = @("Proxy", "手动选择", "节点选择", "Select")
@@ -236,7 +237,13 @@ $candidates = @(Get-PropOrDefault $flclashCfg "airportGroupCandidates" $defaultC
 if ($candidates.Count -eq 0) { $candidates = $defaultCandidates }
 $airportCandidatesJson = ConvertTo-Json -InputObject $candidates -Compress
 
-$fallback = [string](Get-PropOrDefault $flclashCfg "fallbackPolicy" "subscription")
+$fallback = 'direct'
+if ($advanced) {
+    $fallback = [string](Get-PropOrDefault $flclashCfg "fallbackPolicy" "direct")
+    Write-Warn "已启用高级分流，其他应用可能使用代理。兜底策略：$fallback"
+} else {
+    Write-Info "默认直连，忽略旧版订阅兜底和浏览器全量接管设置。"
+}
 if ($fallback -cnotin @("direct", "subscription", "residential", "reject")) { throw "不支持的 fallbackPolicy：$fallback" }
 
 $aiBrowserProcessesJson = if ($aiBrowserProcesses.Count -eq 0) {
@@ -260,6 +267,10 @@ $proxyNamesArray = "[" + ($proxyNames -join ", ") + "]"
 $proxiesBlockStr = ($proxyBlocks -join "`r`n")
 
 $tpl = [System.IO.File]::ReadAllText($tplPath, [System.Text.Encoding]::UTF8)
+$targets = Get-AiTargets
+$domainsJson = ConvertTo-Json -InputObject @($targets.domains) -Compress
+$tpl = $tpl.Replace('{{AI_DOMAINS}}', $domainsJson)
+$tpl = $tpl.Replace('{{AI_PROCESSES}}', (ConvertTo-Json -InputObject @($targets.processes) -Compress))
 $tpl = $tpl.Replace("{{IP_MODE_JSON}}", (ConvertTo-JsString $effectiveMode))
 $tpl = $tpl.Replace("{{FALLBACK_JSON}}", (ConvertTo-JsString $fallback))
 $tpl = $tpl.Replace("{{AI_BROWSER_PROCESSES_JSON}}", $aiBrowserProcessesJson)
@@ -299,38 +310,13 @@ if ($hasResidential) {
     }
 }
 
-# 安全追加 Windows WinINET ProxyOverride（合并自定义内网域名 + 内置国内 AI 根域名及子域名）
-$userExtras = @(Get-PropOrDefault $proxyCfg "winInetBypassExtra" @() | Where-Object { $_ })
-$extras = @(Get-WinInetBypassList -Config $config)
-if ($extras.Count -gt 0) {
-    $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
-    $inetProps = Get-ItemProperty -Path $regPath -ErrorAction Stop
-    $current = [string](Get-PropOrDefault $inetProps "ProxyOverride" "")
-    $items = New-Object System.Collections.Generic.List[string]
-    if ($current) {
-        foreach ($part in ($current -split ";")) {
-            $t = $part.Trim()
-            if ($t -and -not $items.Contains($t)) {
-                $items.Add($t)
-            }
-        }
-    }
-    $added = @()
-    foreach ($ex in $extras) {
-        $t = ([string]$ex).Trim()
-        if ($t -and $t -notmatch "^[\w.*:\[\]/-]+$") { throw "不支持的 winInetBypassExtra 域名格式：$t" }
-        if ($t -and -not $items.Contains($t)) {
-            $items.Add($t)
-            $added += $t
-        }
-    }
-    if ($added.Count -gt 0) {
-        Invoke-KitChange Registry ProxyOverride { Set-ManagedValue Registry ProxyOverride ($items -join ";") }
-        Write-Ok "已向 Windows ProxyOverride 追加内网绕过：$($added -join ', ')"
-    } else {
-        Write-Info "Windows ProxyOverride 已包含所有内网排除域名，无需重复添加。"
-    }
-}
+# PAC 仅供浏览器单独配置，不注册为系统代理。
+$pacPath = Join-Path $root 'output\ai-only.pac'
+$pac = [IO.File]::ReadAllText((Join-Path $root 'templates\ai-only.pac.tpl'))
+$endpoint = (Get-ProxyUrl $config).Substring(7)
+$pac = $pac.Replace('{{AI_DOMAINS}}', $domainsJson).Replace('{{ENDPOINT}}', $endpoint)
+Invoke-KitChange File $pacPath { Write-Utf8NoBom -Path $pacPath -Content $pac }
+Write-Info "可选浏览器 PAC（未修改系统代理）：$pacPath"
 
 # 可选：通过 flclash:// 协议导入订阅
 $subs = @(Get-PropOrDefault $flclashCfg "subscriptionUrls" @() | Where-Object { $_ })
@@ -362,13 +348,8 @@ if ($effectiveMode -eq "static") {
 } else {
     Write-Host "  3. 在 FlClash「代理」页的「AI专属出口」组里，自由选择一个稳定节点（如美国/日本/单跳 VPS）"
 }
-Write-Host "  4. 仪表盘确认：出站模式「规则」、系统代理「开启」、虚拟网卡「关闭」"
-if ($userExtras.Count -gt 0) {
-    Write-Host "  5. 在 FlClash 设置「排除域名」中确保包含：$($userExtras -join ', ')"
-} else {
-    Write-Host "  5. 如需排除公司内网域名，可在 FlClash 设置「排除域名」中按需添加（内置国内 AI 域名已自动加入直连与系统绕过）"
-}
-Write-Host "  6. 仪表盘点一次「暂停 → 启动」生效"
+Write-Host "  4. 默认使用规则模式，关闭 FlClash 系统代理和虚拟网卡。请保留原有企业网络设置。"
+Write-Host "  5. 重新加载覆写后选菜单 [3]，通过专用启动器使用代理。"
 
 if (-not $SkipVerify) {
     $runVerify = $true

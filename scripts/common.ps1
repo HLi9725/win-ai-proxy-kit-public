@@ -208,7 +208,8 @@ function Test-LocalPortOpen {
 . (Join-Path $PSScriptRoot 'state.ps1')
 
 function Restore-ProxyEnv {
-    Restore-KitChanges -Kinds User
+    # 恢复本工具登记的用户变量和 ProxyOverride，冲突项由快照模块保留。
+    Restore-KitChanges -Kinds @('User','Registry')
 }
 
 # Only count active preferences. Ignore comments and quoted text.
@@ -222,4 +223,25 @@ function Get-WebRtcState([string]$Text) {
 function ConvertTo-JsString {
     param([string]$Value)
     return ($Value | ConvertTo-Json -Compress)
+}
+
+function Get-AiTargets {
+    $path = Join-Path (Get-KitRoot) 'templates/ai-targets.json'
+    $targets = [IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop
+    foreach ($name in $targets.processes) {
+        if ($name -notmatch '^[a-z0-9 ._-]+\.exe$' -or
+            $name -in @('node.exe','language_server.exe','WorkBuddy.exe','CodeBuddy.exe','Doubao.exe','Yuanbao.exe')) {
+            throw "不允许代理该共享进程或国内应用：$name"
+        }
+    }
+    foreach ($domain in $targets.domains) {
+        if ($domain -notmatch '^[a-z0-9-]+(\.[a-z0-9-]+)+$') { throw "无效 AI 域名：$domain" }
+    }
+    return $targets
+}
+
+function Test-AdvancedRouting($Settings) {
+    $flag = Get-PropOrDefault $Settings 'advancedRouting' $false
+    if ($flag -isnot [bool]) { throw 'advancedRouting 必须为布尔值' }
+    return $flag
 }

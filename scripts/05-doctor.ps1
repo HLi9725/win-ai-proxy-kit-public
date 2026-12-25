@@ -62,24 +62,32 @@ function Test-WinInetStep {
     $proxyServer = [string](Get-PropOrDefault $inet "ProxyServer" "")
     $proxyOverride = [string](Get-PropOrDefault $inet "ProxyOverride" "")
     Write-Info "系统代理状态：ProxyEnable=$proxyEnable | ProxyServer 已设置=$([bool]$proxyServer)"
-    $pointsToFlClash = ($proxyEnable -eq 1) -and ($proxyServer -match "(?::|=)$proxyPort(\D|$)")
-    if (-not $pointsToFlClash) {
-        Report-Warn "Windows 系统代理未启用或未指向 $proxyHost`:$proxyPort，依赖系统代理的浏览器流量可能不会进入 FlClash（请开启 FlClash 系统代理）"
-    } elseif (-not $script:PortOpen) {
-        Report-Warn "FlClash 未运行但 Windows 系统代理仍指向 $proxyHost`:$proxyPort，依赖系统代理的软件可能断网（请启动 FlClash 或关闭系统代理）"
-    } else {
-        Report-Ok "Windows 系统代理已指向 $proxyHost`:$proxyPort"
+    $endpoints = @($proxyServer -split ';' | ForEach-Object { ($_.Trim() -replace '^\w+=','' -replace '^https?://','').TrimEnd('/') })
+    $pointsToFlClash = $proxyEnable -eq 1 -and $endpoints -contains "$proxyHost`:$proxyPort"
+    if (Get-PropOrDefault $inet 'AutoConfigURL' '') {
+        Report-Warn "Windows 已配置自动代理脚本，请核对来源，工具不会修改现有 PAC。"
     }
+    if ($pointsToFlClash -and -not $script:PortOpen) {
+        Report-Warn "FlClash 未运行但 Windows 系统代理仍指向 $proxyHost`:$proxyPort，WorkBuddy 等可能无法联网。请关闭 FlClash 系统代理。"
+    } elseif ($pointsToFlClash) {
+        Report-Warn "Windows 系统代理仍指向 FlClash，默认直连模式请关闭该开关。"
+    } elseif ($proxyEnable -eq 1) {
+        Report-Warn "检测到其他系统代理，请核对原有网络策略。"
+    } else {
+        Report-Ok "Windows 手动系统代理未开启"
+    }
+    if (-not $pointsToFlClash -and $Scope -ne 'global-env') { return }
+    $entries = @($proxyOverride -split ';' | ForEach-Object { $_.Trim() })
     $missingBypass = @()
     foreach ($ex in @(Get-WinInetBypassList -Config $config)) {
-        if ($ex -and ($proxyOverride -notlike "*$ex*")) {
+        if ($ex -and ($entries -notcontains $ex)) {
             $missingBypass += $ex
         }
     }
     if ($missingBypass.Count -eq 0) {
         Report-Ok "ProxyOverride 已包含内网与内置国内 AI 绕过域名"
     } else {
-        Report-Warn "ProxyOverride 缺少以下绕过域名：$($missingBypass -join ', ')（重跑菜单 [2] 可自动补齐）"
+        Report-Warn "ProxyOverride 缺少以下绕过域名：$($missingBypass -join ', ')（仅高级模式 [4] 写入绕过列表）"
     }
 }
 
@@ -92,7 +100,15 @@ function Test-GlobalEnvSummaryStep {
         }
     }
     if ($foundEnv.Count -gt 0) {
-        Write-Info "当前全局代理环境变量（模式 2）："
+        Write-Info "已检测到的代理变量（仅显示变量名）"
+        foreach ($scopeName in @("User", "Machine")) {
+            foreach ($k in @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")) {
+                $value = [Environment]::GetEnvironmentVariable($k, $scopeName)
+                if ($value -and $value.TrimEnd('/') -eq $proxyUrl) {
+                    Report-Warn "$scopeName 级 $k 指向 FlClash。关闭后 WorkBuddy 等可能受影响，请检查旧部署或第三方配置。"
+                }
+            }
+        }
         foreach ($line in $foundEnv) { Write-Host "  $line" }
         if (-not $script:PortOpen) {
             $staleEnv = @()
@@ -101,7 +117,7 @@ function Test-GlobalEnvSummaryStep {
                 if ($v -ceq $proxyUrl) { $staleEnv += $k }
             }
             if ($staleEnv.Count -gt 0) {
-                Report-Warn "FlClash 未运行但存在指向 $proxyUrl 的全局代理环境变量（$($staleEnv -join ', ')），不在 NO_PROXY 中的软件将报 ECONNREFUSED $proxyHost`:$proxyPort（请启动 FlClash 或切回模式 1）"
+                Report-Warn "FlClash 未运行但存在指向 $proxyUrl 的全局代理环境变量（$($staleEnv -join ', ')），读取代理变量且未绕过的应用可能报 ECONNREFUSED $proxyHost`:$proxyPort（请启动 FlClash 或切回模式 1）"
             }
         }
     } else {
@@ -144,33 +160,9 @@ function Test-MutualExclusionNoGlobalEnvStep {
     }
 }
 
-function Test-ExitIpStep {
+function Show-RouteCheckHint {
     if (-not $script:PortOpen) { return }
-    if (-not (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
-        Report-Warn "系统未找到 curl.exe，跳过出口 IP 连通性检测"
-        return
-    }
-    try {
-        $resp = & curl.exe -s -x $proxyUrl --max-time 8 "https://ipinfo.io/json"
-        if ($resp) {
-            $info = $resp | ConvertFrom-Json
-            $ip = [string]$info.ip
-            $expectedList = @(Get-PropOrDefault $config "expectedExitIps" @() | Where-Object { $_ })
-            if ($EffectiveIpMode -in @("follow", "subscription")) {
-                Report-Ok "动态出口 IP 连通正常：$ip ($($info.country) $($info.region) | $($info.org))（当前为非静态 IP 模式）"
-            } elseif ($expectedList.Count -eq 0) {
-                Report-Ok "动态出口 IP 连通正常：$ip ($($info.country) $($info.region) | $($info.org))（未限定固定 IP）"
-            } elseif ($expectedList -contains $ip) {
-                Report-Ok "静态固定出口 IP 符合预期：$ip ($($info.country) $($info.region) | $($info.org))"
-            } else {
-                Report-Warn "代理出口 IP ($ip) 不在预期列表 ($($expectedList -join ', ')) 中"
-            }
-        } else {
-            Report-Warn "出口 IP 查询返回为空（请检查机场节点或网络）"
-        }
-    } catch {
-        Report-Warn "出口 IP 查询失败：$($_.Exception.Message)"
-    }
+    Write-Info "默认 IP 查询站点走直连，无法据此推断 AI 出口。请在 FlClash 连接页核对指定应用。"
 }
 
 function Test-AiProcessLeaksStep {
@@ -211,7 +203,7 @@ function Test-AiBrowserLeaksStep {
         $AiBrowsers
     } else {
         $hasAiBrowsersProp = ($null -ne $flclashCfg) -and ($null -ne $flclashCfg.PSObject.Properties["aiBrowsers"])
-        if ($hasAiBrowsersProp) { @($flclashCfg.aiBrowsers) } else { @("firefox") }
+        if ($hasAiBrowsersProp -and (Test-AdvancedRouting $flclashCfg)) { @($flclashCfg.aiBrowsers) } else { @() }
     }
     $browserProcNames = New-Object System.Collections.Generic.List[string]
     foreach ($b in $cfgBrowsers) {
@@ -249,7 +241,7 @@ function Test-AiBrowserLeaksStep {
     $bProxied = @($bConns | Where-Object { $_.RemoteAddress -eq "127.0.0.1" -and $_.RemotePort -eq $proxyPort })
     if ($bDirect.Count -gt 0) {
         $bNames = (($runBrowsers | Select-Object -ExpandProperty ProcessName -Unique) -join ", ")
-        Report-Warn "AI 专用浏览器 ($bNames) 存在 $($bDirect.Count) 条疑似直连公网连接，请检查 FlClash 系统代理及浏览器「使用系统代理设置」，并在该浏览器打开 https://ipinfo.io/json 或 https://ping0.cc 验证实际出口 IP。"
+        Report-Warn "AI 专用浏览器 ($bNames) 存在 $($bDirect.Count) 条疑似直连公网连接，请在 FlClash 连接页核对目标 AI 域名。"
     } elseif ($bProxied.Count -gt 0) {
         Report-Ok "运行中的 AI 专用浏览器连接均经由 FlClash ($proxyPort)（$($bProxied.Count) 条）"
     }
@@ -336,6 +328,13 @@ function Test-LaunchersStep {
         Report-Err "未找到 CMD 辅助脚本：$claudeCmd"
     }
 
+    $codexCmd = Join-Path $env:LOCALAPPDATA "GrokBotLauncher\codex-proxy.cmd"
+    if (Test-Path $codexCmd) {
+        Report-Ok "Codex CLI 辅助脚本已生成：$codexCmd"
+    } else {
+        Report-Warn "未找到 Codex CLI 辅助脚本：$codexCmd"
+    }
+
     $desktop = [Environment]::GetFolderPath("Desktop")
     if ($desktop -and (Test-Path $desktop)) {
         $shortcuts = @(Get-ChildItem -Path $desktop -File -ErrorAction SilentlyContinue | Where-Object {
@@ -404,10 +403,10 @@ function Test-InitStep {
 
 switch ($Scope) {
     "all" {
-        Test-PortStep -Required
+        Test-PortStep
         Test-WinInetStep
         Test-GlobalEnvSummaryStep
-        Test-ExitIpStep
+        Show-RouteCheckHint
         Test-AiProcessLeaksStep
         Test-AiBrowserLeaksStep
         Test-FirefoxWebRtcStep
@@ -417,18 +416,22 @@ switch ($Scope) {
     }
     "flclash" {
         Test-FlClashOverrideStep
-        Test-PortStep -Required
+        Test-PortStep
         Test-WinInetStep
-        Test-ExitIpStep
+        Show-RouteCheckHint
         Test-AiBrowserLeaksStep
     }
     "global-env" {
         Test-GlobalEnvExactStep
         Test-PortStep
-        Test-ExitIpStep
+        Test-WinInetStep
+        Show-RouteCheckHint
         Test-AiProcessLeaksStep
     }
     "launchers" {
+        Test-PortStep
+        Test-WinInetStep
+        Test-GlobalEnvSummaryStep
         Test-MutualExclusionNoGlobalEnvStep
         Test-LaunchersStep
     }
@@ -436,6 +439,7 @@ switch ($Scope) {
         Test-MutualExclusionNoGlobalEnvStep
         Test-ProxifierStep
         Test-PortStep
+        Test-WinInetStep
     }
     "firefox" {
         Test-FirefoxWebRtcStep -Strict

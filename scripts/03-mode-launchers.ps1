@@ -81,6 +81,7 @@ if (Test-Path $cursorExe) {
         -VbsName "launch-grok-build-proxy.vbs" `
         -ShortcutName "Grok Build (代理启动).lnk" `
         -TargetExeExpression "%LOCALAPPDATA%\Programs\cursor\Cursor.exe" `
+        -TargetArgs "--proxy-server=$proxyUrl" `
         -IconSource "$cursorExe,0" `
         -WorkingDir (Split-Path $cursorExe)
 } else {
@@ -250,7 +251,7 @@ if ($newProfile -ne $existingProfile) {
 }
 
 $claudeCmdPath = Join-Path $launcherDir "claude-proxy.cmd"
-$claudeCmd = @"
+$cmdEnv = @"
 @echo off
 setlocal
 set "HTTP_PROXY=$proxyUrl"
@@ -258,6 +259,8 @@ set "HTTPS_PROXY=$proxyUrl"
 set "ALL_PROXY=$proxyUrl"
 set "NO_PROXY=$noProxy"
 set "NODE_USE_ENV_PROXY=1"
+"@
+$claudeCmd = $cmdEnv + "`r`n" + @"
 where.exe `$PATH:claude.exe >nul 2>&1
 if not errorlevel 1 goto :run_path_exe
 where.exe `$PATH:claude.cmd >nul 2>&1
@@ -286,7 +289,30 @@ exit /b %ERRORLEVEL%
 Invoke-KitChange File $claudeCmdPath { [System.IO.File]::WriteAllText($claudeCmdPath, $claudeCmd, [System.Text.Encoding]::ASCII) }
 Write-Ok "已生成 CMD 辅助脚本：$claudeCmdPath"
 
-Write-Ok "模式 1（独立代理启动器）配置完成！"
+# Codex 和 Claude 复用 setlocal 前缀，代理变量仅传给各自的子进程。
+$codexPath = Join-Path $launcherDir 'codex-proxy.cmd'
+$codexCmd = $cmdEnv + "`r`n" + @'
+where.exe $PATH:codex.exe >nul 2>&1
+if not errorlevel 1 goto :exe
+where.exe $PATH:codex.cmd >nul 2>&1
+if not errorlevel 1 goto :cmd
+if exist "%APPDATA%\npm\codex.cmd" goto :npm_cmd
+echo Codex CLI not found 1>&2
+exit /b 1
+:exe
+codex.exe %*
+exit /b %ERRORLEVEL%
+:cmd
+call codex.cmd %*
+exit /b %ERRORLEVEL%
+:npm_cmd
+call "%APPDATA%\npm\codex.cmd" %*
+exit /b %ERRORLEVEL%
+'@
+Invoke-KitChange File $codexPath { [IO.File]::WriteAllText($codexPath, $codexCmd, [Text.Encoding]::ASCII) }
+Write-Info "Codex CLI 专用启动器：$codexPath"
+Write-Info "请关闭 FlClash 的系统代理与 TUN，停用旧的全局接管规则。升级后退出并重新打开 WorkBuddy 和终端。"
+Write-Ok "模式 1 启动器已生成。"
 
 if (-not $SkipVerify) {
     $docParams = @{ Scope = "launchers" }
