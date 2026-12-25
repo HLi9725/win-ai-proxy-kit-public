@@ -63,10 +63,13 @@ if ($portOpen -and (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
         if ($resp) {
             $info = $resp | ConvertFrom-Json
             $ip = [string]$info.ip
-            if (@($config.expectedExitIps) -contains $ip) {
+            $expectedList = @($config.expectedExitIps | Where-Object { $_ })
+            if ($expectedList.Count -eq 0) {
+                Write-Ok "代理出口 IP 连通正常：$ip ($($info.country) $($info.region) | $($info.org))"
+            } elseif ($expectedList -contains $ip) {
                 Write-Ok "代理出口 IP 符合预期：$ip ($($info.country) $($info.region) | $($info.org))"
             } else {
-                Write-Warn "代理出口 IP ($ip) 不在预期列表 ($($config.expectedExitIps -join ', ')) 中"
+                Write-Warn "代理出口 IP ($ip) 不在预期列表 ($($expectedList -join ', ')) 中"
             }
         } else {
             Write-Warn "出口 IP 查询返回为空（请检查机场节点或网络）"

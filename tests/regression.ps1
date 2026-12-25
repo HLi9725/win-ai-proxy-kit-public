@@ -74,7 +74,7 @@ Assert-Check ((Get-WebRtcState $updated) -eq 'false' -and $updated -ceq [IO.File
 foreach ($policy in 'direct','subscription','reject','residential') {
     $cfg.flclash.fallbackPolicy = $policy
     $cfg | ConvertTo-Json -Depth 10 | Set-Content $configFile -Encoding UTF8
-    & "$dir\02-flclash.ps1" -NoClipboard
+    & "$dir\02-flclash.ps1" -NoClipboard -IpMode static -NonInteractive
     $encrypted = [IO.File]::ReadAllText("$tmpRoot\output\flclash-override.js.dpapi")
     $js = Unprotect-KitText $encrypted
     Assert-Check ($encrypted -notmatch 'private-marker' -and $js -match 'private-marker') 'encrypted output'
@@ -132,6 +132,40 @@ Remove-Item $configFile -Force -ErrorAction SilentlyContinue
 Remove-Item "$tmpRoot\output\flclash-override.js.dpapi" -Force -ErrorAction SilentlyContinue
 & "$dir\02-flclash.ps1" -SkipIfConfigured
 Assert-Check (!(Test-Path "$tmpRoot\output\flclash-override.js.dpapi")) 'SkipIfConfigured skips existing FlClash without config.local.json'
+# Test subscription (no static IP) mode even when residential credentials exist in config
+$subCfgFile = "$tmpRoot\sub-config.json"
+$subCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$subCfg.flclash.airportGroupCandidates = @('test')
+$subCfg.flclash.ipMode = 'auto'
+$subCfg.flclash.fallbackPolicy = 'direct'
+$subCfg.residentialProxies[0].password = 'private-marker'
+$subCfg | ConvertTo-Json -Depth 10 | Set-Content $subCfgFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $subCfgFile -IpMode subscription -NoClipboard -NonInteractive
+$subOut = "$tmpRoot\output\flclash-override.js"
+$subJs = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+Assert-Check ($subJs -notmatch 'private-marker') 'subscription mode never leaks residential credentials'
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+($subJs + "`n" + @'
+const assert=require('assert');
+const origProxies=[{name:'HK-01',type:'ss'},{name:'US-01',type:'ss'}];
+const c=main({'proxy-groups':[{name:'test'}],proxies:origProxies.slice(),rules:['DOMAIN,internal,DIRECT','MATCH,DIRECT']});
+assert.equal(c.proxies.length, 2);
+assert.equal(c['proxy-groups'][0].name, 'AI专属出口');
+assert.deepEqual(c['proxy-groups'][0].proxies, ['test','HK-01','US-01']);
+assert(c.rules.some(r=>r.includes('Claude.exe,AI专属出口')));
+assert(c.rules.some(r=>r.includes('firefox.exe,AI专属出口')));
+assert.equal(c.rules[c.rules.length-1], 'MATCH,DIRECT');
+'@) | node -
+Assert-Check ($LASTEXITCODE -eq 0) 'subscription mode routing and group selection'
+# Test auto mode falls back to subscription when residentialProxies is empty
+Restore-KitChanges
+Assert-Check (!(Test-Path $subOut)) 'Restore-KitChanges removes plain override'
+$subCfg.residentialProxies = @()
+$subCfg | ConvertTo-Json -Depth 10 | Set-Content $subCfgFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $subCfgFile -NoClipboard -NonInteractive
+Assert-Check (Test-Path $subOut) 'auto mode with empty residentialProxies generates plain override'
+Restore-KitChanges
+Assert-Check (!(Test-Path $subOut)) 'Restore-KitChanges cleans up auto-mode plain override'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

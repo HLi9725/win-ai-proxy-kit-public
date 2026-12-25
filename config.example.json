@@ -16,6 +16,7 @@
     "repo": "concord-net/FlClash",
     "githubMirror": "",
     "subscriptionUrls": [],
+    "ipMode": "auto",
     "fallbackPolicy": "direct",
     "airportGroupCandidates": [
       "Proxy",

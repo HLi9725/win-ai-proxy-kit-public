@@ -124,7 +124,12 @@ win-ai-proxy-kit-public/
 
 ---
 
-## `flclash.fallbackPolicy` 兜底策略
+## `flclash.ipMode`（有/无静态 IP 可选）与 `fallbackPolicy` 策略
+
+在菜单 **`[5]` 更新 FlClash 覆写脚本** 时，可直接交互选择：
+- **`[1] 无静态 IP`**（`ipMode: "subscription"`）：适合只有普通机场订阅或单跳 VPS 的用户——不注入 SOCKS5 节点，自动创建 **`AI专属出口`** 策略组，在 FlClash 中自由选择任意节点专供 AI 与 Firefox 使用（且无需填写 `config.local.json` 账密，`expectedExitIps` 可留空 `[]`）。
+- **`[2] 有静态住宅 IP`**（`ipMode: "static"`）：注入链式 SOCKS5 节点（`dialer-proxy`），创建 **`美国住宅出口`** 策略组实现主备热备；输出文件使用当前用户 DPAPI 加密保存。
+- 默认 **`auto`**：配置了启用的 `residentialProxies` 时使用 `static`，为空时自动使用 `subscription`。
 
 在 `config.local.json` 的 `flclash.fallbackPolicy` 中可选：
 

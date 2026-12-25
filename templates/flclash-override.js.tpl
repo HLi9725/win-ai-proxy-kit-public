@@ -7,7 +7,9 @@ const main = (config) => {
   const proxy = airportCandidates.find((name) => groupNames.has(name));
 
   if (!proxy) throw new Error("未匹配订阅代理组，请检查 airportGroupCandidates");
-  const residentialGroup = "美国住宅出口";
+
+  const hasResidential = {{HAS_RESIDENTIAL_BOOL}};
+  const residentialGroup = hasResidential ? "美国住宅出口" : "AI专属出口";
   const fallback = {{FALLBACK_JSON}};
   const original = config.rules || [];
   // Preserve subscription order. Only explicit subscription mode keeps its catch-all.
@@ -21,26 +23,36 @@ const main = (config) => {
     ? "MATCH,DIRECT"
     : (fallback === "reject" ? "MATCH,REJECT" : `MATCH,${residentialGroup}`);
 
-
   const residentialNodeNames = {{PROXY_NAMES_ARRAY}};
   const removeNames = new Set(["美国原生住宅IP", ...residentialNodeNames]);
+  let selectProxies = [];
 
-  // 1. 添加美国原生静态住宅 IP 节点（均通过当前订阅的 proxy 组作为第一跳中转）
-  config.proxies = (config.proxies || []).filter(
-    (item) => !removeNames.has(item.name),
-  );
-  config.proxies.push(
+  if (hasResidential) {
+    // 1. 添加美国原生静态住宅 IP 节点（均通过当前订阅的 proxy 组作为第一跳中转）
+    config.proxies = (config.proxies || []).filter(
+      (item) => !removeNames.has(item.name),
+    );
+    config.proxies.push(
 {{PROXIES_BLOCK}}
-  );
+    );
+    selectProxies = [...residentialNodeNames, proxy];
+  } else {
+    // 无静态 IP 模式：不注入 SOCKS5 节点，将当前订阅的基础组和全部节点列入「AI专属出口」供自由选择
+    const subNodes = (config.proxies || [])
+      .map((item) => item && item.name)
+      .filter((name) => name && name !== proxy);
+    selectProxies = [proxy, ...Array.from(new Set(subNodes))];
+  }
 
-  // 2. 添加可一键切换的「美国住宅出口」策略组
+  // 2. 添加可一键切换的 AI 出口策略组
   config["proxy-groups"] = (config["proxy-groups"] || []).filter(
-    (group) => group.name !== residentialGroup,
+    (group) =>
+      group.name !== "美国住宅出口" && group.name !== "AI专属出口",
   );
   config["proxy-groups"].unshift({
     name: residentialGroup,
     type: "select",
-    proxies: [...residentialNodeNames, proxy],
+    proxies: selectProxies,
   });
 
   config["find-process-mode"] = "strict";
@@ -51,7 +63,7 @@ const main = (config) => {
     "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
     "IP-CIDR6,::1/128,DIRECT,no-resolve",
 
-    // Codex / ChatGPT / OpenAI（走美国住宅出口）
+    // Codex / ChatGPT / OpenAI
     `PROCESS-NAME,ChatGPT.exe,${residentialGroup}`,
     `PROCESS-NAME,codex.exe,${residentialGroup}`,
     `PROCESS-NAME,codex-code-mode-host.exe,${residentialGroup}`,
@@ -60,7 +72,7 @@ const main = (config) => {
     `DOMAIN-SUFFIX,oaistatic.com,${residentialGroup}`,
     `DOMAIN-SUFFIX,oaiusercontent.com,${residentialGroup}`,
 
-    // Antigravity / Gemini / Google Cloud SDK（走美国住宅出口）
+    // Antigravity / Gemini / Google Cloud SDK
     `PROCESS-NAME,Antigravity.exe,${residentialGroup}`,
     `PROCESS-NAME,Antigravity IDE.exe,${residentialGroup}`,
     `PROCESS-NAME,language_server.exe,${residentialGroup}`,
@@ -77,7 +89,7 @@ const main = (config) => {
     `DOMAIN-SUFFIX,gemini.google.com,${residentialGroup}`,
     `DOMAIN-SUFFIX,aistudio.google.com,${residentialGroup}`,
 
-    // Firefox 专用浏览器（金融 + AI 全走美国住宅出口，不漏子域名）
+    // Firefox 专用浏览器（金融 + AI 全走指定出口，不漏子域名）
     `PROCESS-NAME,firefox.exe,${residentialGroup}`,
 
     // Git / GitHub（大流量，走普通高速节点）
@@ -92,7 +104,7 @@ const main = (config) => {
     `DOMAIN-SUFFIX,githubstatus.com,${proxy}`,
     `DOMAIN-SUFFIX,githubcopilot.com,${proxy}`,
 
-    // Cursor（走美国住宅出口）
+    // Cursor
     `PROCESS-NAME,Cursor.exe,${residentialGroup}`,
     `PROCESS-NAME,cursor-agent.exe,${residentialGroup}`,
     `PROCESS-NAME,node.exe,${residentialGroup}`,
@@ -102,7 +114,7 @@ const main = (config) => {
     `DOMAIN-SUFFIX,cursor-cdn.com,${residentialGroup}`,
     `DOMAIN-SUFFIX,cursorvm.com,${residentialGroup}`,
 
-    // Claude（走美国住宅出口）
+    // Claude
     `PROCESS-NAME,Claude.exe,${residentialGroup}`,
     `PROCESS-NAME,claude.exe,${residentialGroup}`,
     `PROCESS-NAME,claude-desktop.exe,${residentialGroup}`,
@@ -112,13 +124,13 @@ const main = (config) => {
     `DOMAIN-SUFFIX,claudeusercontent.com,${residentialGroup}`,
     `DOMAIN-SUFFIX,anthropic.com,${residentialGroup}`,
 
-    // Grok / Grok Bot / xAI 登录与 API（走美国住宅出口）
+    // Grok / Grok Bot / xAI 登录与 API
     `PROCESS-NAME,Grok Bot.exe,${residentialGroup}`,
     `PROCESS-NAME,GrokBot.exe,${residentialGroup}`,
     `DOMAIN-SUFFIX,grok.com,${residentialGroup}`,
     `DOMAIN-SUFFIX,x.ai,${residentialGroup}`,
 
-    // Meta / Muse from Meta 登录与 API（走美国住宅出口）
+    // Meta / Muse from Meta 登录与 API
     `PROCESS-NAME,Muse.Root.exe,${residentialGroup}`,
     `PROCESS-NAME,Muse.ChromeHost.exe,${residentialGroup}`,
     `PROCESS-NAME,Muse.FileWorker.exe,${residentialGroup}`,
@@ -133,7 +145,7 @@ const main = (config) => {
     `DOMAIN-SUFFIX,whatsapp.com,${residentialGroup}`,
     `DOMAIN-SUFFIX,whatsapp.net,${residentialGroup}`,
 
-    // 公网 IP 检测（走美国住宅出口，方便验证当前住宅 IP）
+    // 公网 IP 检测（方便验证当前 AI 出口 IP）
     `DOMAIN,ipwho.is,${residentialGroup}`,
     `DOMAIN,api.myip.com,${residentialGroup}`,
     `DOMAIN-SUFFIX,ipapi.co,${residentialGroup}`,
