@@ -446,6 +446,14 @@ const adsOnly=main({
 assert(adsOnly['proxy-groups'].some(g=>g.name==='默认代理'));
 assert(adsOnly.rules.includes('DOMAIN-SUFFIX,openai.com,默认代理'));
 assert(!adsOnly.rules.some(r=>r.endsWith(',Ads')));
+
+// Bandwagon (contains 'ban') is a valid proxy group, NOT an ad/block group
+const bw=main({
+  'proxy-groups':[{name:'Bandwagon',type:'select',proxies:['US-01','美国原生住宅IP']}],
+  proxies:[{name:'US-01'}]
+});
+assert(bw.rules.includes('DOMAIN-SUFFIX,openai.com,Bandwagon'));
+assert.deepEqual(bw['proxy-groups'].find(g=>g.name==='Bandwagon').proxies, ['US-01']);
 '@) | node -
 Assert-Check ($LASTEXITCODE -eq 0) 'BUG-01 avoids Ads/REJECT groups and prefers MATCH target'
 Restore-KitChanges

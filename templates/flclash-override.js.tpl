@@ -7,7 +7,7 @@ const main = (config) => {
   const residentialNodeNames = {{PROXY_NAMES_ARRAY}};
   const reservedGroupNames = new Set(["美国住宅出口", "AI专属出口"]);
   const infoNodeRe = /(剩余流量|套餐到期|到期时间|过期时间|距离下次|流量重置|官网|网址|更新订阅|traffic|expire|reset|website)/i;
-  const nonProxyNameRe = /(^|[\s_\-|])(ad|ads|adblock|reject|direct|block|ban|hijacking|广告|拦截|去广告|直连|国内|全球直连|苹果服务|微软服务)/i;
+  const nonProxyNameRe = /(?:(?:^|[\s_\-|])(?:ad|ads|adblock|reject|direct|block|ban|hijacking)(?=$|[\s_\-|])|广告|拦截|去广告|直连|国内|全球直连|苹果服务|微软服务)/i;
   const builtinNonProxy = new Set(["DIRECT", "REJECT", "REJECT-DROP", "PASS"]);
   const staleTargetRe = /,\s*(美国住宅出口|AI专属出口)\s*(?:,\s*no-resolve\s*)?$/i;
 
@@ -91,7 +91,7 @@ const main = (config) => {
       if (Array.isArray(g.proxies)) {
         return {
           ...g,
-          proxies: g.proxies.filter((n) => !reservedGroupNames.has(n)),
+          proxies: g.proxies.filter((n) => !reservedGroupNames.has(n) && !removeNames.has(n)),
         };
       }
       return { ...g };
