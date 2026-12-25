@@ -10,7 +10,7 @@
 
 现代 AI 桌面端与 CLI 工具（Claude Desktop / Claude Code、Cursor / Grok Build、Grok Bot、Antigravity、ChatGPT / Codex 等）的后端大多基于 **Node.js 24+ / Go / Rust / Python**，**默认忽略 Windows 系统代理（WinINET 注册表）**，导致“浏览器能走代理、AI 软件或子进程却直连失败/泄露真实 IP”。
 
-在**不开虚拟网卡（TUN）**的前提下（避免与公司 Fortinet 等 SSL VPN 路由冲突），本项目提供 **3 种可自由切换、可按快照回滚** 的代理方案，并自动生成 **「高速中转 + 双静态住宅 IP 热备」** 的 FlClash 覆写脚本。
+在**不开虚拟网卡（TUN）**的前提下（避免与公司 Fortinet 等 SSL VPN 路由冲突），本项目提供 **3 种可自由切换、可按快照回滚** 的代理方案，**普通机场订阅开箱即用**（支持 `follow` 跟随当前节点或 `AI专属出口` 独立选点），并可选增强 **「高速中转 + 双静态住宅 IP 热备」** 的 FlClash 覆写脚本。
 
 ```mermaid
 flowchart LR
@@ -32,7 +32,7 @@ flowchart LR
   2. 动态查询 `concord-net/FlClash` 的 GitHub Releases `latest` API（支持可选 `githubMirror` 加速与本地代理），下载至 `.part` 临时文件并校验 **SHA256 摘要**；
   3. 无法访问 GitHub 时自动打开官方 Releases 页面引导手动下载。
 - **最新 FlClash 覆写规则生成**：
-  - 自动注入主/备静态住宅 IP 链式节点（`dialer-proxy`）与 `美国住宅出口` 策略组；
+  - 自动识别任意机场策略组、独立节点与 `proxy-providers` 动态订阅，支持三种出口模式：`follow`（跟随当前机场节点）、`AI专属出口`（独立选点，推荐，自动过滤流量/到期提示节点）与可选的 `美国住宅出口`（静态住宅 IP `dialer-proxy` 链式热备）；
   - 覆盖 Codex/ChatGPT/OpenAI、Antigravity/Gemini/Google Cloud SDK、Firefox、Git/GitHub、Cursor、Claude（含 `Claude.exe`、`claude.exe`、`claude-desktop.exe`、`claude-ssh-proxy.exe`、`claude.com`、`claudeusercontent.com`）、Grok/Grok Bot、Meta/Muse from Meta 及常见 IP 检测站点；
   - 生成前通过 `node --check -` 标准输入校验语法，避免凭据出现在命令行参数或日志中；
   - 加密副本使用 **.NET 原生 DPAPI（`ProtectedData`，无 65K 长度限制）** 存于 `output\flclash-override.js.dpapi`。
@@ -89,13 +89,12 @@ win-ai-proxy-kit-public/
    git clone https://github.com/HLi9725/win-ai-proxy-kit-public.git
    cd win-ai-proxy-kit-public
    ```
-2. **准备私有配置**
-   将 `config.example.json` 复制为 `config.local.json`，填入你的：
-   - 静态住宅代理节点（`residentialProxies`：服务器 IP、SOCKS5 端口、账号密码）
-   - 机场策略组候选名（`flclash.airportGroupCandidates`，如 `Proxy`、`手动选择`）
-   - 期望出口 IP 列表（`expectedExitIps`，用于体检校验）
-   - 内网绕过域名（`proxy.bypassDomains` / `proxy.winInetBypassExtra`）
-   - 可选：订阅链接（`flclash.subscriptionUrls`）、GitHub 加速前缀（`flclash.githubMirror`）
+2. **按需准备私有配置**
+   - **普通机场用户（推荐）**：可直接跳过此步，无需手动修改 JSON，双击 `start.bat` 选菜单 `[5]` 即可使用 `follow` / `AI专属出口` 模式。
+   - **静态住宅 IP 用户（可选）**：将 `config.example.json` 复制为 `config.local.json`，启用 `residentialProxies` 并填入你的：
+     - 静态住宅代理节点（服务器 IP、SOCKS5 端口、账号密码，并将对应 `"enabled"` 设为 `true`）
+     - 期望出口 IP 列表（`expectedExitIps`，用于体检校验固定出口）
+     - 可选：机场策略组候选名（`flclash.airportGroupCandidates`，留空也可自动识别）、内网绕过域名（`proxy.bypassDomains` / `proxy.winInetBypassExtra`）、订阅链接（`flclash.subscriptionUrls`）、GitHub 加速前缀（`flclash.githubMirror`）
 3. **双击运行 `start.bat`**，按菜单提示操作即可：
    ```text
    [1] 新电脑一键初始化（装软件 + 配 FlClash + 配 Firefox）

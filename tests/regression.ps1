@@ -261,6 +261,42 @@ Assert-Check $badPortRejected 'invalid residential port rejected'
 # (h) Test 05-doctor.ps1 with missing expectedExitIps under StrictMode
 $docLog = & "$dir\05-doctor.ps1" -ConfigPath $noResFile *>&1 | Out-String
 Assert-Check ($docLog -match 'Windows AI') 'doctor handles missing optional config fields'
+
+# (i) Non-interactive auto mode without config.local.json falls back cleanly to config.example.json -> subscription
+Remove-Item $configFile -Force -ErrorAction SilentlyContinue
+Copy-Item "$src\config.example.json" "$tmpRoot\config.example.json" -Force
+& "$dir\02-flclash.ps1" -NoClipboard -NonInteractive
+Assert-Check (Test-Path $subOut) 'non-interactive auto mode works without config.local.json'
+Restore-KitChanges
+
+# (j) Non-interactive mode skips subscriptionUrls Read-Host prompt without calling Start-Process
+$subUrlCfg = [ordered]@{
+    proxy = [ordered]@{ host='127.0.0.1'; port=7890; bypassDomains=@('localhost') }
+    flclash = [ordered]@{ ipMode='subscription'; fallbackPolicy='direct'; subscriptionUrls=@('https://example.com/sub') }
+}
+$subUrlFile = "$tmpRoot\sub-url.json"
+$subUrlCfg | ConvertTo-Json -Depth 5 | Set-Content $subUrlFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $subUrlFile -NoClipboard -NonInteractive
+Assert-Check (Test-Path $subOut) 'non-interactive mode skips subscriptionUrls prompt cleanly'
+Restore-KitChanges
+
+# (k) Placeholder domain proxy.example.com is rejected as residential proxy
+$domPhCfg = Get-Content "$src\config.example.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$domPhCfg.flclash.ipMode = 'auto'
+$domPhCfg.residentialProxies[0].server = 'proxy.example.com'
+$domPhCfg.residentialProxies[0].username = 'real-looking-user'
+$domPhCfg.residentialProxies[0].password = 'real-looking-pass'
+$domPhCfg.residentialProxies[0].enabled = $true
+if ($domPhCfg.residentialProxies.Count -gt 1) { $domPhCfg.residentialProxies[1].enabled = $false }
+$domPhFile = "$tmpRoot\domain-placeholder.json"
+$domPhCfg | ConvertTo-Json -Depth 10 | Set-Content $domPhFile -Encoding UTF8
+& "$dir\02-flclash.ps1" -ConfigPath $domPhFile -NoClipboard -NonInteractive
+$domPhOut = [IO.File]::ReadAllText($subOut, [Text.Encoding]::UTF8)
+Assert-Check ((Test-Path $subOut) -and ($domPhOut -notmatch 'real-looking-pass')) 'auto mode falls back to subscription on example.com placeholder host'
+Restore-KitChanges
+$domStaticRejected = $false
+try { & "$dir\02-flclash.ps1" -ConfigPath $domPhFile -IpMode static -NoClipboard -NonInteractive } catch { $domStaticRejected = $true }
+Assert-Check $domStaticRejected 'explicit static mode rejects example.com placeholder host'
 } finally {
     if ($tmpRoot -and (Test-Path $tmpRoot)) { Remove-Item $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }

@@ -17,8 +17,9 @@ function Test-ValidResidentialProxy {
     $username = ([string](Get-PropOrDefault $ProxyItem "username" "")).Trim()
     $password = ([string](Get-PropOrDefault $ProxyItem "password" "")).Trim()
     if (-not $server -or -not $username -or -not $password) { return $false }
-    # RFC 5737 文档测试网段视为占位地址
+    # RFC 5737 文档测试网段及示例占位域名视为无效地址
     if ($server -match '^(203\.0\.113|198\.51\.100|192\.0\.2)\.') { return $false }
+    if ($server -match '^(YOUR_|这里填)' -or $server -match '(^|\.)example\.(com|org|net)$') { return $false }
     if ($username -match '^(YOUR_|这里填)' -or $password -match '^(YOUR_|这里填)') { return $false }
     $portRaw = Get-PropOrDefault $ProxyItem "port" 0
     if ("$portRaw" -notmatch '^\d+$') { return $false }
@@ -37,13 +38,8 @@ if (-not (Test-Path $tplPath)) {
     throw "未找到模板文件：$tplPath"
 }
 
-# 允许无静态 IP 模式（follow / subscription）在没有 config.local.json 时回退到 config.example.json
-$allowExample = [bool]$DryRun -or ($IpMode -in @("follow", "subscription"))
-if (-not $allowExample -and -not $ConfigPath -and -not (Test-Path (Join-Path $root "config.local.json"))) {
-    if (-not $NonInteractive -and -not [Console]::IsInputRedirected) {
-        $allowExample = $true
-    }
-}
+# 除显式 static 模式外，均允许在无 config.local.json 时回退到 config.example.json（进入 static 分支后仍会严格校验）
+$allowExample = [bool]$DryRun -or ($IpMode -ne "static")
 $config = Get-KitConfig -ConfigPath $ConfigPath -AllowExample:$allowExample
 
 $flclashCfg = Get-PropOrDefault $config "flclash" $null
@@ -169,7 +165,7 @@ if ($hasResidential) {
     $cipher = Protect-KitText $rendered
     Invoke-KitChange File $outPath { Write-Utf8NoBom -Path $outPath -Content $cipher }
     Write-Ok "已保存当前用户加密副本：$outPath"
-    if (-not $NoClipboard -and (Read-Host "脚本含密码，剪贴板历史和同步可能保留内容。确认复制？(y/N)") -eq "y") {
+    if (-not $NoClipboard -and -not $NonInteractive -and -not [Console]::IsInputRedirected -and (Read-Host "脚本含密码，剪贴板历史和同步可能保留内容。确认复制？(y/N)") -eq "y") {
         Set-Clipboard -Value $rendered -ErrorAction Stop
         Write-Warn "粘贴后请清理剪贴板及历史记录。"
     }
@@ -221,7 +217,7 @@ if ($extras.Count -gt 0) {
 
 # 可选：通过 flclash:// 协议导入订阅
 $subs = @(Get-PropOrDefault $flclashCfg "subscriptionUrls" @() | Where-Object { $_ })
-if ($subs.Count -gt 0) {
+if ($subs.Count -gt 0 -and -not $NonInteractive -and -not [Console]::IsInputRedirected) {
     $ans = Read-Host "检测到 $($subs.Count) 条订阅链接，是否唤起 FlClash 导入？(y/N)"
     if ($ans -match "^[yY]$") {
         foreach ($url in $subs) {
