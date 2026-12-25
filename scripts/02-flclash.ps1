@@ -236,18 +236,19 @@ if ($subs.Count -gt 0 -and -not $NonInteractive -and -not [Console]::IsInputRedi
 
 Write-Host ""
 Write-Host "下一步（只需 10 秒手动确认）：" -ForegroundColor Yellow
-Write-Host "  1. 打开 FlClash → 工具 → 脚本 → 代理配置 → 粘贴保存"
+Write-Host "  1. 打开 FlClash → 工具 → 进阶配置 → 脚本 → 点击右上角「添加」（或编辑已有脚本）→ 粘贴保存"
+Write-Host "  2. 切到 FlClash「配置」页 → 点当前订阅菜单 → 更多 → 覆写 → 勾选绑定刚保存的脚本"
 if ($effectiveMode -eq "static") {
-    Write-Host "  2. 在 FlClash「代理」页的「美国住宅出口」组里，确认已选中你的主力静态住宅 IP"
+    Write-Host "  3. 在 FlClash「代理」页的「美国住宅出口」组里，确认已选中你的主力静态住宅 IP"
 } elseif ($effectiveMode -eq "follow") {
-    Write-Host "  2. 直接在 FlClash 当前机场策略组里选择节点，AI 与 Firefox 会自动跟随"
+    Write-Host "  3. 直接在 FlClash 当前机场策略组里选择节点，AI 与 Firefox 会自动跟随"
 } else {
-    Write-Host "  2. 在 FlClash「代理」页的「AI专属出口」组里，自由选择一个稳定节点（如美国/日本/单跳 VPS）"
+    Write-Host "  3. 在 FlClash「代理」页的「AI专属出口」组里，自由选择一个稳定节点（如美国/日本/单跳 VPS）"
 }
-Write-Host "  3. 仪表盘确认：出站模式「规则」、系统代理「开启」、虚拟网卡「关闭」"
+Write-Host "  4. 仪表盘确认：出站模式「规则」、系统代理「开启」、虚拟网卡「关闭」"
 if ($extras.Count -gt 0) {
-    Write-Host "  4. 在 FlClash 设置「排除域名」中确保包含：$($extras -join ', ')"
+    Write-Host "  5. 在 FlClash 设置「排除域名」中确保包含：$($extras -join ', ')"
 } else {
-    Write-Host "  4. 如需排除公司内网域名，可在 FlClash 设置「排除域名」中按需添加"
+    Write-Host "  5. 如需排除公司内网域名，可在 FlClash 设置「排除域名」中按需添加"
 }
-Write-Host "  5. 仪表盘点一次「暂停 → 启动」生效"
+Write-Host "  6. 仪表盘点一次「暂停 → 启动」生效"

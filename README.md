@@ -112,7 +112,15 @@ win-ai-proxy-kit-public/
    - 运行菜单 **`[2]`** 后：
      - **普通机场模式**（`follow` / `AI专属出口`）：自动生成无凭据脚本 `output\flclash-override.js` 并 **自动复制到剪贴板**。
      - **静态住宅 IP 模式**（`static`）：自动保存 DPAPI 加密副本 `output\flclash-override.js.dpapi`，在终端输入 `y` 确认后复制到剪贴板（粘贴后请及时清空剪贴板及历史记录）。
-   - 打开 **FlClash → 工具 → 脚本 → 代理配置 → `Ctrl+V` 粘贴 → 保存**。
+   - 打开 FlClash，按下面 3 步绑定覆写脚本：
+     1. **工具 → 进阶配置 → 脚本**；
+     2. 点击右上角 **「添加」**（或编辑已有脚本），`Ctrl+V` 粘贴并保存；
+     3. 切到 **「配置」** 页，点当前订阅右侧菜单 → **更多 → 覆写**，勾选绑定刚保存的脚本。
+
+   | ① 工具 → 进阶配置 → 脚本 | ② 右上角「添加」并粘贴保存 | ③ 配置 → 更多 → 覆写并绑定 |
+   | :---: | :---: | :---: |
+   | ![进阶配置进入脚本](docs/images/flclash-step1-advanced-script.png) | ![添加覆写脚本](docs/images/flclash-step2-add-script.png) | ![绑定覆写脚本](docs/images/flclash-step3-bind-override.png) |
+
    - 切到「代理」页：
      - 若选 `AI专属出口` 模式，在 `AI专属出口` 组自选稳定节点；
      - 若选 `static` 模式，在 `美国住宅出口` 组确认主力静态住宅 IP；
